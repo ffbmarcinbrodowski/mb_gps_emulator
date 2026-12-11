@@ -40,6 +40,10 @@ export const api = {
   obd: {
     check: (obd) => request('POST', '/api/obd/check', obd),
   },
+  ble: {
+    check: (ble) => request('POST', '/api/ble/check', ble),
+    newId: (type, cards) => request('POST', '/api/ble/new-id', { type, cards }),
+  },
   scenarios: {
     preview: (scenario, durationS, deviceId, stopsS = 0) => request('POST', '/api/scenarios/preview',
       { scenario, duration_s: durationS, device_id: deviceId, stops_s: stopsS }),

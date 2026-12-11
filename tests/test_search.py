@@ -3,9 +3,10 @@ import unittest
 from core import models
 
 
-def device(name, imei, vin="", server=None):
+def device(name, imei, vin="", server=None, cards=()):
     """The fields of a device dict (core.models.device_to_dict) that the search looks at."""
-    return {"name": name, "imei": imei, "obd": {"vin": vin}, "server": server}
+    return {"name": name, "imei": imei, "obd": {"vin": vin}, "server": server,
+            "ble": {"cards": [{"name": c} for c in cards]}}
 
 
 class DeviceSearchTest(unittest.TestCase):

@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import config, events, graphhopper, history, models, obd, scenarios, traccar_api
+from . import ble, config, events, graphhopper, history, models, obd, scenarios, traccar_api
 from .imei import generate_imei
 
 
@@ -102,6 +102,8 @@ def parse_device(db, data):
         "scenario": parse_scenario(data.get("scenario")),
         # Only present when the OBD settings were edited (see models.update_device).
         "obd": parse_obd(data.get("obd")),
+        # BLE cards: None = not edited -> keep the stored ones.
+        "ble": parse_ble(data.get("ble")),
         "start": _point(data, "start"),
         "end": _point(data, "end"),
         "stops": parse_stops(data.get("stops")),
@@ -216,6 +218,76 @@ def parse_obd(value):
         "dtcs": list(dict.fromkeys(dtcs)),
         "weak_battery": bool(value.get("weak_battery")),
     }
+
+
+def parse_ble(value):
+    """Validate the BLE card settings (see core/ble.py). None = not edited."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        raise ServiceError("Invalid BLE settings")
+    enabled = bool(value.get("enabled"))
+    period = value.get("period_s") if value.get("period_s") not in (None, "") else ble.DEFAULT_PERIOD_S
+    period_s = _number({"Beacon period": period}, "Beacon period", 5, 600, int)
+
+    cards = value.get("cards") or []
+    if not isinstance(cards, list):
+        raise ServiceError("Invalid BLE cards")
+    if len(cards) > ble.MAX_CARDS:
+        raise ServiceError(f"At most {ble.MAX_CARDS} cards")
+    parsed = []
+    for n, card in enumerate(cards, 1):
+        if not isinstance(card, dict):
+            raise ServiceError("Invalid BLE cards")
+        name = str(card.get("name") or "").strip()[:40] or f"Card {n}"
+        card_type = card.get("type") or "eddystone"
+        if card_type not in ble.TYPES:
+            raise ServiceError(f"{name}: unknown card type")
+        try:
+            card_id = ble.parse_card_id(card_type, card.get("id"))
+        except ValueError as exc:
+            raise ServiceError(f"{name}: {exc}")
+        role = card.get("role") or "driver"
+        if role not in ble.ROLES:
+            raise ServiceError(f"{name}: unknown role")
+        rssi = card.get("rssi") if card.get("rssi") not in (None, "") else ble.ROLES[role]
+        days = card.get("days", list(range(7)))
+        if not isinstance(days, list) or not days or any(d not in range(7) for d in days):
+            raise ServiceError(f"{name}: select at least one day")
+        chance = card.get("chance_pct") if card.get("chance_pct") not in (None, "") else 100
+        parsed.append({
+            "name": name, "type": card_type, "id": card_id,
+            # An iButton is read by touching the reader - it has no signal strength and is the driver's key.
+            "role": "driver" if card_type == "ibutton" else role,
+            "rssi": _number({f"{name}: signal": rssi}, f"{name}: signal", -110, -30, int),
+            "days": sorted(set(days)),
+            "chance_pct": _number({f"{name}: chance": chance}, f"{name}: chance", 0, 100, int),
+        })
+    ids = [c["id"] for c in parsed]
+    duplicate = next((i for i in ids if ids.count(i) > 1), None)
+    if duplicate:
+        raise ServiceError(f"Card {duplicate} is entered twice")
+    if enabled and not parsed:
+        raise ServiceError("Add at least one card")
+    return {"enabled": enabled, "period_s": period_s, "cards": parsed}
+
+
+def new_ble_card_id(card_type, cards=()):
+    """A random card id for the "Generate" button (same Namespace / UUID as the other cards)."""
+    try:
+        return ble.new_card_id(card_type, [c for c in cards if isinstance(c, dict)])
+    except ValueError as exc:
+        raise ServiceError(str(exc))
+
+
+def _codec_for_ble(db, device, device_id=None):
+    """Beacon data needs Codec 8 Extended: edited OBD settings must not switch such a device back to 8."""
+    if not device["obd"]:
+        return
+    stored = models.get_device(db, device_id, include_points=False) if device_id else None
+    ble_on = device["ble"]["enabled"] if device["ble"] else bool(stored and stored["ble"]["enabled"])
+    if ble_on:
+        device["obd"]["codec"] = "8E"
 
 
 def check_event(db, device_id, event_type):
@@ -356,6 +428,7 @@ def create_device(db, data):
     device = parse_device(db, data)
     if models.imei_taken(db, device["imei"]):
         raise ServiceError("A device with this IMEI already exists", 409)
+    _codec_for_ble(db, device)
 
     route = _route_for(data, device["start"], device["end"], device["stops"])
     # Scenarios drive back and forth: B -> A gets its own route (one-way streets differ),
@@ -388,6 +461,7 @@ def update_device(db, emulator, device_id, data):
     device = parse_device(db, data)
     if models.imei_taken(db, device["imei"], exclude_id=device_id):
         raise ServiceError("A device with this IMEI already exists", 409)
+    _codec_for_ble(db, device, device_id)
 
     old = existing["route"]
     stop_points = [s["point"] for s in device["stops"]]

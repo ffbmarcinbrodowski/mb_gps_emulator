@@ -20,9 +20,10 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import config, database, models, scenarios
+from .ble import BleUnit
 from .motion import GpsReceiver, Parked, Trip
 from .obd import ObdUnit
-from .recorder import RecordBuilder, RecordPolicy
+from .recorder import RecordBuilder, RecordPolicy, merge_io
 from .tcp_client import TeltonikaClient
 from .teltonika import CODEC_8, CODEC_8_EXT, IO_IGNITION
 
@@ -49,6 +50,9 @@ class HistorySimulator:
         # OBD values follow the simulated drive exactly like in live emulation (core/obd.py).
         self.obd = ObdUnit(device, self.rng) if device["obd_enabled"] else None
         self.obd_t = 0.0          # virtual time the OBD state was last advanced to
+        # BLE driver cards get in and out with the ignition like in live emulation (core/ble.py).
+        self.ble = BleUnit.from_device(device, seed, self.rng) if device["ble_enabled"] else None
+        self.tz = None            # time zone of the simulated period (weekdays of the cards)
         self.t = 0.0              # virtual time (Unix seconds)
         self.fix = None
         self.start_ts = self.end_ts = 0.0
@@ -61,7 +65,7 @@ class HistorySimulator:
 
     def records(self, start, end, cancelled=lambda: False):
         """Generator of AvlRecords between the local datetimes `start` and `end`."""
-        tz = start.tzinfo
+        tz = self.tz = start.tzinfo
         self.start_ts, self.end_ts = start.timestamp(), end.timestamp()
         self.t = self.obd_t = self.start_ts
         other = {"A": "B", "B": "A"}
@@ -99,8 +103,11 @@ class HistorySimulator:
             self.odometer += trip.s - before
             vehicle = trip.state()
             self._advance_obd(trip.s - before, vehicle)
+            self._advance_ble(vehicle)
             self.fix = self.gps.fix(vehicle)
             trigger = self.policy.check(self.fix, self.t)
+            if trigger is None and self.ble and self.ble.due(self.t):
+                trigger = 0            # the beacon scan saves a record of its own
             if trigger is not None:
                 yield self._record(trigger, trip_start)
 
@@ -113,6 +120,7 @@ class HistorySimulator:
             self.obd.park()
         while self.t < until:
             self._advance_obd(0.0, parked.state())     # one long step: the engine cools down
+            self._advance_ble(parked.state())
             self.fix = self.gps.fix(parked.state())
             trigger = self.policy.check(self.fix, self.t)
             if trigger is not None:
@@ -125,12 +133,17 @@ class HistorySimulator:
             self.obd.step(self.t - self.obd_t, distance_m, vehicle)
             self.obd_t = self.t
 
+    def _advance_ble(self, vehicle):
+        if self.ble:
+            self.ble.step(vehicle["ignition"], datetime.fromtimestamp(self.t, self.tz))
+
     def _record(self, trigger, trip_start):
         obd_io = None
         if self.obd:
             obd_io = self.obd.record_io(ignition_switched_on=trigger == IO_IGNITION and self.fix["ignition"])
+        ble_io = self.ble.record_io(self.t) if self.ble else None
         record = self.builder.build(self.fix, int(self.t * 1000), self.odometer, self.odometer - trip_start,
-                                    event_io_id=trigger, extra_io=obd_io,
+                                    event_io_id=trigger, extra_io=merge_io(obd_io, ble_io),
                                     weak_battery=bool(self.obd and self.obd.state.weak_battery))
         self.policy.saved(self.fix, self.t)
         return record
@@ -173,7 +186,7 @@ class HistoryJob(threading.Thread):
             print(f"[history] {device['name']}: {self.period}")
 
             sim = HistorySimulator(device, route, cfg, seed=self.device_id, odometer_m=device["odometer_m"])
-            codec = CODEC_8_EXT if device["codec"] == "8E" else CODEC_8
+            codec = CODEC_8_EXT if device["codec"] == "8E" or device["ble_enabled"] else CODEC_8
             client = TeltonikaClient(server["host"], server["port"], device["imei"], config.TCP_TIMEOUT_S, codec)
             batch = []
             for record in sim.records(start, end, cancelled=self.cancel_event.is_set):

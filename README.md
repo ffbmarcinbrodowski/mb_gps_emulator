@@ -38,6 +38,7 @@ It comes with two interfaces on top of the same core:
 - **Live map:** device markers update every 2 seconds. Works on desktop and iPhone.
 - **Events:** send crash, towing, GSM jamming, power cut, harsh acceleration/braking/cornering, alarm/SOS or overspeed on demand, to test how your server reacts.
 - **OBD-II (Teltonika FMB003):** mileage, km to service, fuel level, coolant temperature, RPM, engine load, fuel rate, fault codes and VIN, sent with Codec 8 Extended. The values follow the drive (fuel use from a simple vehicle model, engine warm-up and cool-down). Fault codes, a weak battery and "service due" can be triggered as events.
+- **BLE driver cards:** Eddystone / iBeacon cards seen by the tracker's beacon list (IO 385, Codec 8 Extended) and iButton keys (IO 78). Cards ride along on their weekdays while the ignition is on, with a realistic signal strength per seat – test data for driver identification (e.g. MB ID).
 - **Servers:** manage a list of target servers (host + port).
 - **Protocol:** real Teltonika Codec 8 and Codec 8 Extended over TCP, with IMEI handshake, CRC-16 and record acknowledgement. The encoder is verified byte-for-byte against the example in the Teltonika wiki.
 - **Fake server:** a small built-in test server prints every decoded record, so you can try the emulator without Traccar.
@@ -311,6 +312,37 @@ OBD events (**Event ▾**, only for devices with OBD): *Set fault code* (adds a 
 *Clear fault codes*, *Weak battery* / *Battery OK* (voltage ~11.7 V while parked) and *Service due*
 (km to service = 0).
 
+## BLE driver cards
+
+In the device dialog, **BLE cards → Edit…** adds the cards of the people who use the vehicle. It switches
+the device to **Codec 8 Extended** (beacon data has variable length). Per card:
+
+- **Type and id:** *Eddystone* `Namespace:Instance` (20 + 12 hex), *iBeacon* `UUID:Major:Minor`
+  (Major/Minor decimal) or *iButton* (16 hex, exactly as Traccar shows it in `driverUniqueId`).
+  **Generate** creates an id with the same Namespace / UUID as the other cards – one company filter in
+  the tracker's beacon list covers them all.
+- **Role and signal:** driver ~−55 dBm, passenger ~−68 dBm, outside the vehicle ~−93 dBm (a colleague
+  walking past). Each scan adds about ±3 dB of noise; now and then a scan misses a card.
+- **Days and chance:** the weekdays the person drives, and the chance in % to ride along on such a day
+  (holidays, sick days). The decision holds for the whole day, so the way back has the same people.
+
+The cards get in when the ignition is switched on and get out when it is switched off – parked, nothing
+is reported. Beacons are read in the first record after the ignition is switched on and then every
+**Beacon scan** seconds (default 30 s = the recommended *Record Period on Move*); a scan saves a record
+of its own if nothing else is due. An iButton is in the reader for the whole drive and goes into every
+record. This also works in **History**, so a month of data for driver analyses takes seconds.
+
+Traccar decodes the cards for every device model:
+
+| Card | Teltonika IO | Traccar attributes |
+|---|---|---|
+| Eddystone | 385 | `beacon1Namespace`, `beacon1Instance`, `beacon1Rssi` (then `beacon2…`) |
+| iBeacon | 385 | `beacon1Uuid`, `beacon1Major`, `beacon1Minor`, `beacon1Rssi` |
+| iButton | 78 | `driverUniqueId` |
+
+Do not add the `beacon…` attributes to `processing.copyAttributes` – a card would then "stay" in the
+vehicle after the driver got out.
+
 ## Desktop app
 
 ![Desktop app](docs/screenshots/desktop-main.jpg)
@@ -415,8 +447,8 @@ device → server : [4B zero][4B length][0x08][N][AVL records][N][4B CRC-16/IBM]
 server → device : [4B number of accepted records]
 ```
 
-Codec 8 Extended (`0x8E`, used with OBD) has 2-byte IO ids and counts, a 2-byte event IO id and an extra
-section of variable-length values (VIN, fault codes).
+Codec 8 Extended (`0x8E`, used with OBD and BLE cards) has 2-byte IO ids and counts, a 2-byte event IO id
+and an extra section of variable-length values (VIN, fault codes, beacons).
 
 ## REST API
 
@@ -426,7 +458,7 @@ section of variable-length values (VIN, fault codes).
 | GET, PUT, DELETE | `/api/servers/<id>` | Read / update / delete (optional `api_url`, `api_user`, `api_password`: Traccar API access) |
 | POST | `/api/servers/test-api` | `{api_url, api_user, api_password, server_id?}` → `{version}` if the Traccar login works |
 | POST | `/api/devices/<id>/traccar` | Create the device in Traccar through the server's API (or link the existing one) |
-| GET, POST | `/api/devices` | List (optional `?q=text`: search in name, IMEI, VIN, server) / create a device (route: `start`, `end`, optional `stops: [{point: [lat, lon], dwell_min: 5}, ...]`, `return_stops` in the same format for B → A of a scenario) |
+| GET, POST | `/api/devices` | List (optional `?q=text`: search in name, IMEI, VIN, server, BLE card names) / create a device (route: `start`, `end`, optional `stops: [{point: [lat, lon], dwell_min: 5}, ...]`, `return_stops` in the same format for B → A of a scenario) |
 | GET, PUT, DELETE | `/api/devices/<id>` | Read (incl. route points) / update / delete (PUT without `return_stops` keeps the stored ones, `[]` removes them) |
 | POST | `/api/routes` | `{start: [lat, lon], end: [lat, lon], via: [[lat, lon], ...]}` → route preview through the stops |
 | GET | `/api/routes/<id>` | Saved route |
@@ -437,6 +469,8 @@ section of variable-length values (VIN, fault codes).
 | GET | `/api/emulator/status` | IDs of running devices |
 | GET | `/api/devices/new-imei`, `/api/devices/new-vin` | A test IMEI / a realistic VIN |
 | POST | `/api/obd/check` | Validate OBD settings → normalized `{enabled, codec, vin, …}` |
+| POST | `/api/ble/check` | Validate BLE settings `{enabled, period_s, cards: [{name, type, id, role, rssi, days, chance_pct}]}` → normalized |
+| POST | `/api/ble/new-id` | `{type: "eddystone", cards: [...]}` → `{id}` (same Namespace / UUID as the cards) |
 | POST | `/api/scenarios/preview` | `{scenario: {...}, duration_s: 1290}` → next departures + warnings |
 | GET | `/api/settings` | `{timezone}` |
 | POST | `/api/history` | `{device_id: 1, days: 7}` → start generating history |
@@ -454,6 +488,7 @@ core/                 shared core, no UI code
   services.py         validation + create/update/delete (used by both UIs)
   teltonika.py        Codec 8 / 8 Extended encoder/decoder, CRC-16/IBM
   obd.py              OBD-II values of an FMB003: vehicle model, fault codes, VIN, on-change reporting
+  ble.py              BLE driver cards: who rides along, beacon scans, IO 385 / IO 78 encoding
   tcp_client.py       TCP client: IMEI handshake, send, acknowledgement
   traccar_api.py      Traccar REST API: create the emulator devices in Traccar
   geo.py              distance, bearing, interpolation along the route

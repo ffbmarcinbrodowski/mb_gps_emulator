@@ -5,7 +5,7 @@ import { initDeviceForm } from './deviceForm.js';
 import { initHistory } from './history.js';
 import { createMap, deviceIcon, endpointMarker, routeLine, stopMarker } from './map.js';
 import { initServers } from './servers.js';
-import { STATUS_BADGE, esc, fmtCoord, fmtKm, obdText, scenarioText, toast } from './ui.js';
+import { STATUS_BADGE, bleText, esc, fmtCoord, fmtKm, obdText, scenarioText, toast } from './ui.js';
 
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
@@ -103,6 +103,8 @@ function deviceCard(d) {
       ${d.obd.enabled ? `<div class="meta text-success-emphasis">
         <i class="bi bi-speedometer2"></i> OBD ${esc(obdText(d.obd, d.codec).replace(/^On · /, ''))}
         ${d.obd.dtcs.length ? ` (${esc(d.obd.dtcs.join(', '))})` : ''}</div>` : ''}
+      ${d.ble.enabled ? `<div class="meta text-primary-emphasis">
+        <i class="bi bi-person-badge"></i> BLE ${esc(bleText(d.ble).replace(/^On · /, ''))}</div>` : ''}
       ${d.last_event ? `<div class="meta text-warning-emphasis">
         <i class="bi bi-lightning-charge"></i> Last event: ${esc(d.last_event)} · ${esc(d.last_event_local)}</div>` : ''}
       ${d.last_error ? `<div class="meta text-danger text-break">${esc(d.last_error)}</div>` : ''}

@@ -97,7 +97,7 @@ class MainWindow(QMainWindow):
         devices_header = QLabel("Devices")
         devices_header.setStyleSheet(HEADER_STYLE)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search: name, IMEI, VIN, server")
+        self.search.setPlaceholderText("Search: name, IMEI, VIN, server, card")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _: self._apply_search())
         left = QWidget()

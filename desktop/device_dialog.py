@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from core import database, models, services
 
+from .ble_dialog import BleDialog, summary as ble_summary
 from .map_view import MapView
 from .obd_dialog import ObdDialog, summary as obd_summary
 from .scenario_widget import ScenarioDialog, summary
@@ -57,6 +58,7 @@ class DeviceDialog(QDialog):
         self.scenario = None       # scenario saved with the device (None = manual)
         self.obd, self.codec = None, "8"   # OBD settings shown in the summary
         self.obd_edited = False    # only edited OBD settings are saved (a running device counts its mileage)
+        self.ble, self.ble_edited = None, False   # BLE cards shown in the summary; saved only when edited
         self.saved_device = None   # the device as saved (edit): server and Traccar link
         self._route_request = 0  # ignores answers to outdated route requests
         self._alive = True       # background results may arrive after the dialog closed
@@ -150,6 +152,16 @@ class DeviceDialog(QDialog):
         obd_row.addWidget(self.obd_label, 1)
         obd_row.addWidget(obd_btn)
         form.addRow(obd_row)
+
+        form.addRow(self._section("BLE cards"))
+        self.ble_label = QLabel(ble_summary(None))
+        self.ble_label.setWordWrap(True)
+        ble_btn = QPushButton("Edit…")
+        ble_btn.clicked.connect(self._edit_ble)
+        ble_row = QHBoxLayout()
+        ble_row.addWidget(self.ble_label, 1)
+        ble_row.addWidget(ble_btn)
+        form.addRow(ble_row)
 
         form.addRow(self._section("Server"))
         self.server = QComboBox()
@@ -318,6 +330,7 @@ class DeviceDialog(QDialog):
         self._load_servers(d["server_id"])
         self._set_scenario(d["scenario"])
         self._set_obd(d["obd"], d["codec"])
+        self._set_ble(d["ble"])
         if d["route"]:
             self.saved_duration_s = d["route"]["duration_s"]
             self.start, self.end = d["route"]["start"], d["route"]["end"]
@@ -511,6 +524,19 @@ class DeviceDialog(QDialog):
         if dialog.exec() == QDialog.Accepted:
             self._set_obd(dialog.obd, dialog.obd["codec"], edited=True)
 
+    # --- BLE cards -----------------------------------------------------------------------
+
+    def _set_ble(self, ble_settings, edited=False):
+        self.ble, self.ble_edited = ble_settings, edited
+        self.ble_label.setText(ble_summary(ble_settings))
+
+    def _edit_ble(self):
+        dialog = BleDialog(self, self.ble)
+        if dialog.exec() == QDialog.Accepted:
+            self._set_ble(dialog.ble, edited=True)
+            if dialog.ble["enabled"] and self.obd:
+                self._set_obd(self.obd, "8E", self.obd_edited)   # beacons need Codec 8 Extended
+
     # --- Save --------------------------------------------------------------------------
 
     def _set_busy(self, busy):
@@ -547,6 +573,8 @@ class DeviceDialog(QDialog):
             payload["route"] = self.preview
         if self.obd_edited:
             payload["obd"] = self.obd
+        if self.ble_edited:
+            payload["ble"] = self.ble
         # New device on a server with Traccar API access: create it in Traccar too.
         server = next((s for s in self.servers if s["id"] == self.server.currentData()), None)
         if not self.device_id and server and server["has_api"] and self.traccar_create.isChecked():
@@ -584,6 +612,7 @@ class DeviceDialog(QDialog):
             self.imei.clear()
             self._set_scenario(None)
             self._set_obd(None, "8")
+            self._set_ble(None)
             self._reset_points()
             self.name.setFocus()
         else:

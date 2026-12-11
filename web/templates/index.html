@@ -35,7 +35,7 @@
         <button class="icon-btn" id="btnDeleteDevice" title="Delete selected device"><i class="bi bi-trash"></i></button>
       </div>
       <input type="search" id="deviceSearch" class="form-control form-control-sm device-search" autocomplete="off"
-             placeholder="Search: name, IMEI, VIN, server" aria-label="Search devices">
+             placeholder="Search: name, IMEI, VIN, server, card" aria-label="Search devices">
       <div id="deviceList" class="device-list"></div>
     </section>
 
@@ -141,6 +141,14 @@
               <span class="small flex-grow-1" id="obdSummary">Off · Codec 8</span>
               <button type="button" class="btn btn-sm btn-outline-secondary" id="btnObd">
                 <i class="bi bi-speedometer2"></i> Edit…
+              </button>
+            </div>
+
+            <h3 class="h6 text-secondary mt-4 mb-2">BLE cards</h3>
+            <div class="d-flex align-items-center gap-2 ms-1">
+              <span class="small flex-grow-1" id="bleSummary">Off</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBle">
+                <i class="bi bi-person-badge"></i> Edit…
               </button>
             </div>
 
@@ -271,6 +279,49 @@
             <button class="btn btn-sm btn-primary" type="submit" id="btnServerSave">Add server</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== BLE cards modal (opened from the device dialog) ===== -->
+<div class="modal fade" id="bleModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5 text-secondary">BLE cards (driver identification)</h2>
+      </div>
+      <div class="modal-body">
+        <p class="small text-secondary mb-2">
+          Beacon cards (Eddystone / iBeacon) the tracker's beacon list sees in the vehicle – IO 385, sent with
+          Codec 8 Extended, in Traccar <span class="mono">beacon1…</span> – or an iButton key (IO 78, in Traccar
+          <span class="mono">driverUniqueId</span>). Cards get in when the ignition is switched on and get out
+          when it is switched off; the strongest signal is the driver.
+        </p>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" role="switch" id="bleEnabled">
+          <label class="form-check-label" for="bleEnabled">Send BLE cards</label>
+        </div>
+        <div id="bleFields">
+          <div class="form-row-label">
+            <label for="blePeriod">Beacon scan</label>
+            <div class="input-group input-group-sm" style="max-width: 16rem">
+              <span class="input-group-text">every</span>
+              <input type="number" class="form-control" id="blePeriod" min="5" max="600">
+              <span class="input-group-text">s</span>
+            </div>
+          </div>
+          <div class="form-text mt-0 mb-2 ms-1">"Record Period on Move" of the beacon list (recommended 30 s).</div>
+          <div id="bleCards"></div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBleAdd">
+            <i class="bi bi-plus-lg"></i> Add card
+          </button>
+        </div>
+        <div class="small text-danger mt-2" id="bleError"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" id="btnBleCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btnBleApply">Apply</button>
       </div>
     </div>
   </div>

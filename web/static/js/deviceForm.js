@@ -2,6 +2,7 @@
 
 import { api } from './api.js';
 import { createMap, endpointMarker, routeLine, stopMarker } from './map.js';
+import { initBleForm } from './bleForm.js';
 import { initObdForm } from './obdForm.js';
 import { initScenarioForm } from './scenarioForm.js';
 import { esc, fmtCoord, fmtDuration, fmtKm, parseLatLon, toast } from './ui.js';
@@ -38,6 +39,7 @@ export function initDeviceForm({ onSaved }) {
     stopsS: () => stopsMinutes() * 60,
   });
   const obd = initObdForm({ deviceModal: modal });
+  const ble = initBleForm({ deviceModal: modal });
 
   // Leaflet needs a visible container -> create/resize the map once the modal is shown.
   modalEl.addEventListener('shown.bs.modal', () => {
@@ -325,6 +327,7 @@ export function initDeviceForm({ onSaved }) {
     setRouteInfo(HINT);
     scenario.reset();
     obd.reset();
+    ble.reset();
     showError(null);
   }
 
@@ -367,6 +370,7 @@ export function initDeviceForm({ onSaved }) {
     }
     scenario.load(device.scenario);
     obd.load(device.obd, device.codec);
+    ble.load(device.ble);
     // The map may only be created on 'shown', so draw the saved route after that.
     modalEl.addEventListener('shown.bs.modal', () => {
       if (device.route) drawLine(device.route.points);
@@ -401,6 +405,7 @@ export function initDeviceForm({ onSaved }) {
     if (state.preview) payload.route = state.preview;
     // OBD only when edited: a running device keeps counting its mileage meanwhile.
     if (obd.value()) payload.obd = obd.value();
+    if (ble.value()) payload.ble = ble.value();
     // New device on a server with Traccar API access: create it in Traccar too.
     const server = servers.find((s) => s.id === payload.server_id);
     if (!state.editingId && server?.has_api && $('fTraccar').checked) payload.traccar = true;

@@ -20,6 +20,15 @@ from .teltonika import (
 )
 
 
+def merge_io(*parts):
+    """Merge IO groups {"1b": {...}, ..., "nx": {...}} of several sources (OBD, BLE); None parts are skipped."""
+    out = {}
+    for part in parts:
+        for group, values in (part or {}).items():
+            out.setdefault(group, {}).update(values)
+    return out or None
+
+
 class RecordPolicy:
     def __init__(self, period_s, realistic=True, min_angle=10, min_speed_delta=10, parked_period_s=300):
         self.period = period_s
@@ -71,7 +80,8 @@ class RecordBuilder:
     def build(self, fix, timestamp_ms, odometer_m, trip_odometer_m, event=None, event_io_id=0,
               extra_io=None, weak_battery=False):
         """
-        extra_io: more IO elements, e.g. OBD values {"1b": {...}, "2b": {...}, "4b": {...}, "nx": {...}}.
+        extra_io: more IO elements, e.g. OBD or BLE values
+            {"1b": {...}, "2b": {...}, "4b": {...}, "8b": {...}, "nx": {...}} (see merge_io).
         weak_battery: a weak car battery shows as low voltage while the engine is off.
         """
         e = event or {}

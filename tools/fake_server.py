@@ -14,7 +14,7 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core import obd  # noqa: E402
+from core import ble, obd  # noqa: E402
 from core.events import name_for  # noqa: E402
 from core.teltonika import decode_avl_packet  # noqa: E402
 
@@ -43,6 +43,17 @@ def show_obd(io):
             parts.append(f"{name} {value}{' ' + unit if unit else ''}")
     if parts:
         print("      OBD: " + ", ".join(parts))
+
+
+def show_ble(io):
+    """BLE cards (core/ble.py) as Traccar names them: beacon{N}... and driverUniqueId."""
+    parts = []
+    if ble.IO_BEACON in io:
+        parts += [f"{k} {v}" for k, v in ble.decode_beacons(io[ble.IO_BEACON]).items()]
+    if ble.IO_IBUTTON in io:
+        parts.append(f"driverUniqueId {ble.ibutton_key(io[ble.IO_IBUTTON])}")
+    if parts:
+        print("      BLE: " + ", ".join(parts))
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -74,6 +85,7 @@ class Handler(socketserver.BaseRequestHandler):
                     print(f"    {imei} {ts}  {r['lat']:.6f},{r['lon']:.6f}  "
                           f"{r['speed_kmh']:>3} km/h  {r['angle']:>3}°  alt {r['altitude']} m  io {r['io']}")
                     show_obd(r["io"])
+                    show_ble(r["io"])
                     if r["event_io_id"]:
                         if r["event_io_id"] in OBD_NAMES or r["event_io_id"] == 66:
                             name = "OBD / battery change"

@@ -289,6 +289,11 @@ def device_to_dict(db, row, include_points=False):
             "coolant_c": row["obd_coolant_c"],
             "weak_battery": bool(row["obd_weak_battery"]),
         },
+        "ble": {                                    # BLE driver cards (core/ble.py)
+            "enabled": bool(row["ble_enabled"]),
+            "period_s": row["ble_period_s"],
+            "cards": json.loads(row["ble_cards"] or "[]"),
+        },
         "route": route,
     }
 
@@ -303,12 +308,13 @@ def list_devices(db, search=""):
 def device_matches(device, search):
     """
     Device search (same in both UIs): every word of `search` must appear, ignoring case, in
-    the name, IMEI, VIN or server (name, host) of the device. "mb 78" finds "SB MB 7825".
+    the name, IMEI, VIN, server (name, host) or a BLE card name of the device. "mb 78" finds "SB MB 7825".
     Empty text matches every device.
     """
     server = device["server"] or {}
     text = " ".join([device["name"], device["imei"], device["obd"]["vin"],
-                     server.get("name") or "", server.get("host") or ""]).lower()
+                     server.get("name") or "", server.get("host") or "",
+                     *(c.get("name") or "" for c in device["ble"]["cards"])]).lower()
     return all(word in text for word in search.lower().split())
 
 
@@ -331,6 +337,8 @@ def create_device(db, data):
     )
     if data.get("obd"):
         save_obd(db, cur.lastrowid, data["obd"])
+    if data.get("ble"):
+        save_ble(db, cur.lastrowid, data["ble"])
     return cur.lastrowid
 
 
@@ -347,6 +355,8 @@ def update_device(db, device_id, data):
     # and an old copy from the dialog must not turn the mileage back.
     if data.get("obd"):
         save_obd(db, device_id, data["obd"])
+    if data.get("ble"):
+        save_ble(db, device_id, data["ble"])
 
 
 def save_obd(db, device_id, obd):
@@ -358,6 +368,15 @@ def save_obd(db, device_id, obd):
         (obd["codec"], int(obd["enabled"]), obd["vin"] or None, obd["odometer_km"], obd["service_km"],
          obd["fuel_pct"], obd["tank_l"], ",".join(obd["dtcs"]), int(obd["weak_battery"]),
          ",".join(obd["dtcs"]), device_id),
+    )
+
+
+def save_ble(db, device_id, ble):
+    """BLE card settings of a device (validated by services.parse_ble). Cards need Codec 8 Extended."""
+    db.execute(
+        "UPDATE devices SET ble_enabled = ?, ble_period_s = ?, ble_cards = ?,"
+        " codec = CASE WHEN ? THEN '8E' ELSE codec END WHERE id = ?",
+        (int(ble["enabled"]), ble["period_s"], json.dumps(ble["cards"]), int(ble["enabled"]), device_id),
     )
 
 

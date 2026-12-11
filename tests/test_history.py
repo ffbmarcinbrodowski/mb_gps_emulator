@@ -9,7 +9,7 @@ from core.teltonika import IO_IGNITION
 from tests.test_motion import PROFILE, straight_route
 
 TZ = ZoneInfo("Europe/Berlin")
-DEVICE = {"realistic": 1, "speed_kmh": 130, "interval_s": 5, "obd_enabled": 0}
+DEVICE = {"realistic": 1, "speed_kmh": 130, "interval_s": 5, "obd_enabled": 0, "ble_enabled": 0}
 OBD_DEVICE = {**DEVICE, "obd_enabled": 1, "vin": "WVWZZZ1KZ9W000123", "obd_odometer_km": 120_000.0,
               "obd_service_km": 3.0, "obd_fuel_pct": 60.0, "obd_tank_l": 55.0, "obd_dtcs": "", "obd_mil_km": 0.0,
               "obd_coolant_c": 15.0, "obd_weak_battery": 0}

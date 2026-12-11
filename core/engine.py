@@ -31,10 +31,11 @@ from zoneinfo import ZoneInfo
 
 from . import config, database, geo, models, scenarios
 from .events import EVENTS
+from .ble import BleUnit
 from .history import HistoryJob
 from .motion import GpsReceiver, Parked, Trip
 from .obd import ObdUnit
-from .recorder import RecordBuilder, RecordPolicy
+from .recorder import RecordBuilder, RecordPolicy, merge_io
 from .tcp_client import TeltonikaClient
 from .teltonika import CODEC_8, CODEC_8_EXT, IO_IGNITION
 
@@ -94,7 +95,11 @@ class DeviceWorker(threading.Thread):
         self.builder = RecordBuilder(self.realistic, self.rng)
         # OBD-II values (FMB003), sent with Codec 8 Extended - see core/obd.py
         self.obd = ObdUnit(device, self.rng) if device["obd_enabled"] else None
-        codec = CODEC_8_EXT if device["codec"] == "8E" else CODEC_8
+        # BLE driver cards (beacons IO 385, iButton IO 78) - see core/ble.py
+        self.ble = BleUnit.from_device(device, self.device_id, self.rng) if device["ble_enabled"] else None
+        self.tz = ZoneInfo(config.TIMEZONE)
+        # Beacons (variable-length IO 385) need Codec 8 Extended, like OBD.
+        codec = CODEC_8_EXT if device["codec"] == "8E" or self.ble else CODEC_8
 
         self.client = TeltonikaClient(server["host"], server["port"], device["imei"], config.TCP_TIMEOUT_S, codec)
         self._update(status="running", last_error=None)
@@ -215,6 +220,8 @@ class DeviceWorker(threading.Thread):
             vehicle = self.trip.state()
             if self.obd:
                 self.obd.step(dt, driven, vehicle)
+            if self.ble:
+                self.ble.step(vehicle["ignition"], datetime.now(self.tz))
             self.fix = self.gps.fix(vehicle)
             self._maybe_record(now)
             if done():
@@ -234,6 +241,8 @@ class DeviceWorker(threading.Thread):
             self.overspeed_event = None
             return
         trigger = self.policy.check(self.fix, now)
+        if trigger is None and self.ble and self.ble.due(now):
+            trigger = 0            # the beacon scan saves a record of its own
         if trigger is not None:
             self._record(event_io_id=trigger)
 
@@ -244,9 +253,11 @@ class DeviceWorker(threading.Thread):
             # Changed OBD values; all of them for events; the VIN when the ignition is switched on.
             obd_io = self.obd.record_io(ignition_switched_on=event_io_id == IO_IGNITION and self.fix["ignition"],
                                         everything=event is not None)
+        # Cards on board: the iButton in every record, beacons when a scan is due.
+        ble_io = self.ble.record_io(time.monotonic()) if self.ble else None
         self.buffer.append(self.builder.build(
             self.fix, geo.now_ms(), self.odometer, self.odometer - self.trip_start_odometer, event, event_io_id,
-            extra_io=obd_io, weak_battery=bool(self.obd and self.obd.state.weak_battery)))
+            extra_io=merge_io(obd_io, ble_io), weak_battery=bool(self.obd and self.obd.state.weak_battery)))
         del self.buffer[:-MAX_BUFFER]
         self.policy.saved(self.fix, time.monotonic())
         error = self._flush()

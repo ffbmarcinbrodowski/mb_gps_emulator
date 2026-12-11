@@ -186,6 +186,19 @@ def obd_check():
     return jsonify(services.parse_obd(request.get_json(force=True)))
 
 
+@app.post("/api/ble/check")
+def ble_check():
+    """Validate BLE card settings and return them normalized (used by the BLE dialog's Apply)."""
+    return jsonify(services.parse_ble(request.get_json(force=True)))
+
+
+@app.post("/api/ble/new-id")
+def ble_new_id():
+    """Body: {"type": "eddystone", "cards": [...]} -> {"id": "..."} for the "Generate" button."""
+    data = request.get_json(force=True) or {}
+    return jsonify({"id": services.new_ble_card_id(data.get("type"), data.get("cards") or [])})
+
+
 @app.get("/api/settings")
 def settings_get():
     return jsonify({"timezone": config.TIMEZONE})

@@ -54,6 +54,14 @@ export function obdText(obd, codec) {
   return parts.join(' · ');
 }
 
+// Short description of the BLE cards, e.g. "On · 3 cards (Anna, Ben, Key) · scan every 30 s"
+export function bleText(ble) {
+  const n = ble?.cards?.length || 0;
+  const count = `${n} card${n === 1 ? '' : 's'}`;
+  if (!ble?.enabled) return n ? `Off · ${count}` : 'Off';
+  return `On · ${count} (${ble.cards.map((c) => c.name).join(', ')}) · scan every ${ble.period_s} s`;
+}
+
 // Short description of a scenario, e.g. "07:30, 16:30 · Mo-Fr"
 export function scenarioText(sc) {
   if (!sc) return 'manual';
