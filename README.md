@@ -14,8 +14,6 @@ It comes with two interfaces on top of the same core:
 
 **Stack:** Python · Flask (web) · PySide6/Qt (desktop) · SQLite · vanilla JavaScript + Bootstrap 5 · Leaflet + OpenStreetMap · Docker
 
-![Main window: devices driving along their routes, a scenario device parked until its next departure](docs/screenshots/main.jpg)
-
 ## Features
 
 - **Devices:** add, edit and delete virtual trackers (name, IMEI, route, send interval, average speed, target server).
@@ -43,19 +41,6 @@ It comes with two interfaces on top of the same core:
 - **Protocol:** real Teltonika Codec 8 and Codec 8 Extended over TCP, with IMEI handshake, CRC-16 and record acknowledgement. The encoder is verified byte-for-byte against the example in the Teltonika wiki.
 - **Fake server:** a small built-in test server prints every decoded record, so you can try the emulator without Traccar.
 - **Two UIs, one core:** the protocol, emulation, events and validation are shared by the web and desktop apps.
-
-## Screenshots
-
-| Add a device: click start and end on the map | Send an event from a running device |
-|---|---|
-| ![Add device dialog with a generated route](docs/screenshots/add-device.jpg) | ![Event menu](docs/screenshots/events.jpg) |
-| **Scenario: drive on a schedule** | **History: weeks of past data in seconds** |
-| ![Scenario dialog with the next departures](docs/screenshots/scenario.jpg) | ![History dialog](docs/screenshots/history.jpg) |
-
-<p align="center">
-  <img src="docs/screenshots/iphone.jpg" alt="Emulator on an iPhone" width="300"><br>
-  <em>On an iPhone</em>
-</p>
 
 ## Quick start (Docker)
 
@@ -345,8 +330,6 @@ vehicle after the driver got out.
 
 ## Desktop app
 
-![Desktop app](docs/screenshots/desktop-main.jpg)
-
 The desktop app has the same features as the web app (devices, route picker, servers, events)
 in a native window. It adds system notifications when a route finishes or a connection fails,
 and a tray icon with *Start all* / *Stop all*.
@@ -365,9 +348,8 @@ python -m desktop
 - **Data:** the desktop app keeps its own database in the user's app data folder (the path is shown in the status bar and in Settings), separate from the web app. Set `EMULATOR_DB` to use another file.
 - **Internet:** the map (OpenStreetMap tiles, Leaflet) and route generation need an internet connection.
 
-| Add / edit a device | |
-|---|---|
-| ![Desktop device dialog](docs/screenshots/desktop-device.jpg) | Click the map for the start and end point. The route is generated in the background and the markers can be dragged. The scenario is edited in its own dialog (**Edit…**). |
+**Add / edit a device:** click the map for the start and end point. The route is generated in the background
+and the markers can be dragged. The scenario, OBD and BLE cards are edited in their own dialogs (**Edit…**).
 
 ## Running the web app without Docker
 
