@@ -1,38 +1,24 @@
 """
 OBD settings of a device (see core/obd.py): codec, VIN, mileage, service, fuel, fault codes.
-Edited in its own window like the scenario; the device dialog keeps the result until the device is saved.
+ObdWidget is the "OBD" tab of the device dialog. Only edited settings are saved: a running
+device keeps counting its mileage, and an old copy from the dialog must not turn it back.
 """
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QSpinBox, QVBoxLayout,
+    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from core import services
 
-DEFAULTS = {"enabled": False, "codec": "8", "vin": "", "odometer_km": 50000, "service_km": 15000,
+DEFAULTS = {"enabled": False, "vin": "", "odometer_km": 50000, "service_km": 15000,
             "fuel_pct": 70, "tank_l": 55, "dtcs": [], "weak_battery": False}
 
 
-def summary(obd, codec="8"):
-    """One-line description, e.g. 'On · 123,456 km · service in 2,300 km · fuel 70 %'."""
-    if not obd or not obd["enabled"]:
-        return f"Off · Codec {'8 Extended' if codec == '8E' else '8'}"
-    service = f"service in {obd['service_km']:,.0f} km" if obd["service_km"] > 0 else "service due"
-    parts = ["On", f"{obd['odometer_km']:,.0f} km", service, f"fuel {obd['fuel_pct']:.0f} %"]
-    if obd["dtcs"]:
-        parts.append(f"{len(obd['dtcs'])} fault code{'s' if len(obd['dtcs']) > 1 else ''}")
-    if obd["weak_battery"]:
-        parts.append("weak battery")
-    return " · ".join(parts)
-
-
-class ObdDialog(QDialog):
-    def __init__(self, parent, obd):
+class ObdWidget(QWidget):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("OBD (Teltonika FMB003)")
-        self.resize(480, 380)
-        self.obd = obd
-        o = {**DEFAULTS, **(obd or {})}
+        self.edited = False
+        self.needs_extended = False      # BLE cards are on: Codec 8 Extended is required as well
+        self._loading = False
 
         intro = QLabel("OBD values are sent with Codec 8 Extended and change with the drive "
                        "(mileage, fuel, coolant, RPM). In Traccar set the device model to <b>FMB003</b>.")
@@ -40,87 +26,113 @@ class ObdDialog(QDialog):
         intro.setStyleSheet("color: #666;")
 
         self.enabled = QCheckBox("Send OBD data")
-        self.enabled.setChecked(o["enabled"])
         self.codec = QComboBox()
         self.codec.addItem("Codec 8", "8")
         self.codec.addItem("Codec 8 Extended", "8E")
-        self.codec.setCurrentIndex(1 if o["codec"] == "8E" else 0)
-        self.vin = QLineEdit(o["vin"] or "")
+        self.vin = QLineEdit()
         self.vin.setMaxLength(17)
         vin_btn = QPushButton("Generate")
         vin_btn.clicked.connect(lambda: self.vin.setText(services.new_vin()))
         vin_row = QHBoxLayout()
         vin_row.addWidget(self.vin, 1)
         vin_row.addWidget(vin_btn)
-        self.odometer = self._spin(0, 2_000_000, o["odometer_km"], " km")
-        self.service = self._spin(0, 100_000, o["service_km"], " km")
-        self.fuel = self._spin(0, 100, o["fuel_pct"], " %")
-        self.tank = self._spin(20, 200, o["tank_l"], " l")
+        self.odometer = self._spin(0, 2_000_000, " km")
+        self.service = self._spin(0, 100_000, " km")
+        self.fuel = self._spin(0, 100, " %")
+        self.tank = self._spin(20, 200, " l")
         fuel_row = QHBoxLayout()
         fuel_row.addWidget(self.fuel)
         fuel_row.addWidget(QLabel("of"))
         fuel_row.addWidget(self.tank)
-        self.dtcs = QLineEdit(", ".join(o["dtcs"]))
+        self.dtcs = QLineEdit()
         self.dtcs.setPlaceholderText("none, e.g. P0420, P0171")
         self.weak_battery = QCheckBox("Weak battery (low voltage while parked)")
-        self.weak_battery.setChecked(o["weak_battery"])
-        self.error = QLabel()
-        self.error.setStyleSheet("color: #c0392b;")
-        self.error.setWordWrap(True)
 
-        form = QFormLayout()
-        form.addRow(self.enabled)
-        form.addRow("Codec", self.codec)
-        form.addRow("VIN", vin_row)
-        form.addRow("Mileage", self.odometer)
-        form.addRow("Service in", self.service)
-        form.addRow("Fuel", fuel_row)
-        form.addRow("Fault codes", self.dtcs)
-        form.addRow("", self.weak_battery)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Apply).clicked.connect(self._apply)
-        buttons.rejected.connect(self.reject)
+        self.fields = QWidget()
+        fields = QFormLayout(self.fields)
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.addRow("VIN", vin_row)
+        fields.addRow("Mileage", self.odometer)
+        fields.addRow("Service in", self.service)
+        fields.addRow("Fuel", fuel_row)
+        fields.addRow("Fault codes", self.dtcs)
+        fields.addRow("", self.weak_battery)
+        top = QFormLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addRow(self.enabled)
+        top.addRow("Codec", self.codec)
 
         layout = QVBoxLayout(self)
         layout.addWidget(intro)
-        layout.addLayout(form)
-        layout.addWidget(self.error)
+        layout.addLayout(top)
+        layout.addWidget(self.fields)
         layout.addStretch()
-        layout.addWidget(buttons)
 
-        self.enabled.toggled.connect(self._enabled_changed)
-        self._enabled_changed(self.enabled.isChecked())
+        for signal in (self.enabled.toggled, self.codec.currentIndexChanged, self.vin.textChanged,
+                       self.odometer.valueChanged, self.service.valueChanged, self.fuel.valueChanged,
+                       self.tank.valueChanged, self.dtcs.textChanged, self.weak_battery.toggled):
+            signal.connect(self._changed)
+        self.load(None, "8")
 
     @staticmethod
-    def _spin(minimum, maximum, value, suffix):
+    def _spin(minimum, maximum, suffix):
         spin = QSpinBox()
         spin.setRange(minimum, maximum)
-        spin.setValue(round(value))
         spin.setSuffix(suffix)
         spin.setGroupSeparatorShown(True)
         return spin
 
-    def _enabled_changed(self, enabled):
-        # OBD needs Codec 8 Extended (ids above 255, VIN and fault codes).
-        if enabled:
-            self.codec.setCurrentIndex(1)
-        self.codec.setEnabled(not enabled)
+    def _changed(self, *_):
+        if not self._loading:
+            self.edited = True
+        self._show_fields()
 
-    def _apply(self):
-        try:
-            self.obd = services.parse_obd({
-                "enabled": self.enabled.isChecked(),
-                "codec": self.codec.currentData(),
-                "vin": self.vin.text(),
-                "odometer_km": self.odometer.value(),
-                "service_km": self.service.value(),
-                "fuel_pct": self.fuel.value(),
-                "tank_l": self.tank.value(),
-                "dtcs": self.dtcs.text(),
-                "weak_battery": self.weak_battery.isChecked(),
-            })
-        except services.ServiceError as err:
-            self.error.setText(err.message)
-            return
-        self.accept()
+    def _show_fields(self):
+        enabled = self.enabled.isChecked()
+        self.fields.setEnabled(enabled)
+        # OBD (ids above 255, VIN, fault codes) and beacons need Codec 8 Extended.
+        if enabled or self.needs_extended:
+            self.codec.blockSignals(True)
+            self.codec.setCurrentIndex(1)
+            self.codec.blockSignals(False)
+        self.codec.setEnabled(not (enabled or self.needs_extended))
+
+    def load(self, obd, codec):
+        o = {**DEFAULTS, **(obd or {})}
+        self._loading = True
+        self.enabled.setChecked(o["enabled"])
+        self.codec.setCurrentIndex(1 if codec == "8E" else 0)
+        self.vin.setText(o["vin"] or "")
+        self.odometer.setValue(round(o["odometer_km"]))
+        self.service.setValue(round(o["service_km"]))
+        self.fuel.setValue(round(o["fuel_pct"]))
+        self.tank.setValue(round(o["tank_l"]))
+        self.dtcs.setText(", ".join(o["dtcs"]))
+        self.weak_battery.setChecked(o["weak_battery"])
+        self._loading = False
+        self.edited = False
+        self._show_fields()
+
+    def require_extended(self, on):
+        """Called by the BLE tab: beacons need Codec 8 Extended too."""
+        self.needs_extended = on
+        self._show_fields()
+
+    def is_on(self):
+        return self.enabled.isChecked()
+
+    def value(self):
+        """The settings to save, or None when they were not edited (the stored values are kept)."""
+        if not self.edited:
+            return None
+        return {
+            "enabled": self.enabled.isChecked(),
+            "codec": self.codec.currentData(),
+            "vin": self.vin.text(),
+            "odometer_km": self.odometer.value(),
+            "service_km": self.service.value(),
+            "fuel_pct": self.fuel.value(),
+            "tank_l": self.tank.value(),
+            "dtcs": self.dtcs.text(),
+            "weak_battery": self.weak_battery.isChecked(),
+        }

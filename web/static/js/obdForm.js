@@ -1,8 +1,8 @@
-// OBD settings of a device (see core/obd.py): a one-line summary in the device dialog,
-// edited in its own "OBD" modal so the device dialog keeps its size.
+// OBD settings of a device (see core/obd.py), edited in the "OBD" tab of the device dialog.
+// Only edited settings are sent: a running device keeps updating its mileage meanwhile, and an
+// old copy from the dialog must not turn it back. The server validates them when the device is saved.
 
 import { api } from './api.js';
-import { obdText } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const DEFAULTS = {
@@ -10,77 +10,50 @@ const DEFAULTS = {
   fuel_pct: 70, tank_l: 55, dtcs: [], weak_battery: false,
 };
 
-export function initObdForm({ deviceModal }) {
-  const modal = new bootstrap.Modal($('obdModal'));
-  let current = { ...DEFAULTS };   // settings shown in the summary
-  let edited = false;              // only edited settings are sent (the device updates the mileage while driving)
+export function initObdForm() {
+  let edited = false;
+  let needsExtended = false;     // BLE cards are on: Codec 8 Extended is required as well
 
-  function showSummary() {
-    $('obdSummary').textContent = obdText(current, current.codec);
-  }
-
-  function load(obd, codec) {
-    current = { ...DEFAULTS, ...(obd || {}), codec: codec || '8' };
-    edited = false;
-    showSummary();
-  }
-
-  // ---- OBD modal (the device dialog hides while it is open, like the scenario modal) ----
-
-  $('btnObd').addEventListener('click', () => {
-    fillFields(current);
-    $('deviceModal').addEventListener('hidden.bs.modal', () => modal.show(), { once: true });
-    deviceModal.hide();
-  });
-  $('obdModal').addEventListener('hidden.bs.modal', () => deviceModal.show());
-  $('btnObdCancel').addEventListener('click', () => modal.hide());
-  $('obdEnabled').addEventListener('change', showFields);
+  $('paneObd').addEventListener('input', () => { edited = true; });
+  $('paneObd').addEventListener('change', () => { edited = true; showFields(); });
 
   $('btnGenerateVin').addEventListener('click', async () => {
-    try {
-      $('obdVin').value = (await api.devices.newVin()).vin;
-    } catch (err) {
-      $('obdError').textContent = err.message;
-    }
-  });
-
-  $('btnObdApply').addEventListener('click', async () => {
     $('obdError').textContent = '';
     try {
-      // The server validates and normalizes (VIN upper case, codec 8E when OBD is on, ...).
-      current = await api.obd.check(readFields());
+      $('obdVin').value = (await api.devices.newVin()).vin;
+      edited = true;
     } catch (err) {
       $('obdError').textContent = err.message;
-      return;
     }
-    edited = true;
-    showSummary();
-    modal.hide();
   });
 
   function showFields() {
     const enabled = $('obdEnabled').checked;
     $('obdFields').classList.toggle('opacity-50', !enabled);
-    // OBD needs Codec 8 Extended (ids above 255, VIN and fault codes).
-    if (enabled) $('obdCodec').value = '8E';
-    $('obdCodec').disabled = enabled;
+    // OBD (ids above 255, VIN, fault codes) and beacons need Codec 8 Extended.
+    if (enabled || needsExtended) $('obdCodec').value = '8E';
+    $('obdCodec').disabled = enabled || needsExtended;
+    $('tabStateObd').classList.toggle('d-none', !enabled);
   }
 
-  function fillFields(obd) {
+  function load(obd, codec) {
+    const o = { ...DEFAULTS, ...(obd || {}) };
     $('obdError').textContent = '';
-    $('obdEnabled').checked = obd.enabled;
-    $('obdCodec').value = obd.codec;
-    $('obdVin').value = obd.vin || '';
-    $('obdOdometer').value = Math.round(obd.odometer_km);
-    $('obdService').value = Math.round(obd.service_km);
-    $('obdFuel').value = Math.round(obd.fuel_pct);
-    $('obdTank').value = Math.round(obd.tank_l);
-    $('obdDtcs').value = obd.dtcs.join(', ');
-    $('obdWeakBattery').checked = obd.weak_battery;
+    $('obdEnabled').checked = o.enabled;
+    $('obdCodec').value = codec || '8';
+    $('obdVin').value = o.vin || '';
+    $('obdOdometer').value = Math.round(o.odometer_km);
+    $('obdService').value = Math.round(o.service_km);
+    $('obdFuel').value = Math.round(o.fuel_pct);
+    $('obdTank').value = Math.round(o.tank_l);
+    $('obdDtcs').value = o.dtcs.join(', ');
+    $('obdWeakBattery').checked = o.weak_battery;
+    edited = false;
     showFields();
   }
 
-  function readFields() {
+  function value() {
+    if (!edited) return null;      // not edited -> the server keeps the stored values
     return {
       enabled: $('obdEnabled').checked,
       codec: $('obdCodec').value,
@@ -96,8 +69,9 @@ export function initObdForm({ deviceModal }) {
 
   return {
     load,
+    value,
     reset: () => load(null, '8'),
-    // null = not edited in this dialog -> the server keeps the stored values.
-    value: () => (edited ? current : null),
+    // Called by the BLE tab: beacons need Codec 8 Extended too.
+    requireExtended: (on) => { needsExtended = on; showFields(); },
   };
 }

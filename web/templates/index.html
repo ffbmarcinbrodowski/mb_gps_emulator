@@ -63,8 +63,10 @@
 </main>
 
 <!-- ===== Add / edit device modal ===== -->
+<!-- The form is split into tabs next to the map, so the dialog fits on one screen.
+     Scenario, OBD and BLE cards are edited right here (no dialogs on top of the dialog). -->
 <div class="modal fade" id="deviceModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-xl modal-fullscreen-lg-down">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-fullscreen-lg-down">
     <div class="modal-content">
       <div class="modal-header">
         <h2 class="modal-title h5 text-secondary" id="deviceModalTitle">New device</h2>
@@ -72,120 +74,270 @@
       </div>
       <div class="modal-body">
         <div class="row g-3">
-          <form id="deviceForm" class="col-lg-4" novalidate autocomplete="off">
-            <div class="form-row-label">
-              <label for="fName">Name</label>
-              <input class="form-control form-control-sm" id="fName" required>
-            </div>
-            <div class="form-row-label">
-              <label for="fImei">IMEI</label>
-              <div class="input-group input-group-sm">
-                <input class="form-control" id="fImei" inputmode="numeric" maxlength="20" required>
-                <button class="btn btn-outline-secondary" type="button" id="btnGenerateImei"
-                        title="Generate a valid test IMEI that no real device uses">
-                  <i class="bi bi-shuffle"></i> Generate
-                </button>
-              </div>
-            </div>
-
-            <h3 class="h6 text-secondary mt-4 mb-2">Route</h3>
-            <div class="form-row-label">
-              <label for="fStart"><span class="dot dot-start"></span>Start</label>
-              <input class="form-control form-control-sm" id="fStart" placeholder="click on the map" required>
-            </div>
-            <!-- Stops between start and end (filled by deviceForm.js) -->
-            <div id="stopRows"></div>
-            <div class="form-row-label stop-row">
-              <label for="fEnd"><span class="dot dot-end"></span>End</label>
-              <input class="form-control form-control-sm" id="fEnd" placeholder="click on the map" required>
-              <button type="button" class="btn btn-sm stop-remove d-none" id="btnRemoveEnd"
-                      title="Remove the end – the last stop becomes the end"><i class="bi bi-x-lg"></i></button>
-            </div>
-            <div class="form-text mt-0 mb-1 ms-1 d-none" id="stopsHelp">
-              Waiting time at each stop (engine running) · 0 min = only drive through.
-            </div>
-            <div class="small text-secondary mb-2 ms-1" id="routeInfo"></div>
-            <div class="form-row-label">
-              <label for="fInterval">Interval</label>
-              <div class="input-group input-group-sm">
-                <input type="number" class="form-control" id="fInterval" min="1" max="3600" required>
-                <span class="input-group-text">s</span>
-              </div>
-            </div>
-            <div class="form-row-label">
-              <label for="fSpeed">Max speed</label>
-              <div class="input-group input-group-sm">
-                <input type="number" class="form-control" id="fSpeed" min="1" max="300" required>
-                <span class="input-group-text">km/h</span>
-              </div>
-            </div>
-            <div class="form-check ms-1 mb-2">
-              <input class="form-check-input" type="checkbox" id="fRealistic" checked>
-              <label class="form-check-label" for="fRealistic">Realistic driving</label>
-              <div class="form-text mt-0" id="realisticHelp">
-                Road speeds, acceleration, curves, traffic stops, idling and GPS noise.
-                Max speed caps the vehicle (e.g. 80 for a truck).
-              </div>
-            </div>
-
-            <h3 class="h6 text-secondary mt-4 mb-2">Scenario</h3>
-            <div class="d-flex align-items-center gap-2 ms-1">
-              <span class="small flex-grow-1" id="scSummary">Manual – drive once</span>
-              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnScenario">
-                <i class="bi bi-calendar-week"></i> Edit…
-              </button>
-            </div>
-
-            <h3 class="h6 text-secondary mt-4 mb-2">OBD (FMB003)</h3>
-            <div class="d-flex align-items-center gap-2 ms-1">
-              <span class="small flex-grow-1" id="obdSummary">Off · Codec 8</span>
-              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnObd">
-                <i class="bi bi-speedometer2"></i> Edit…
-              </button>
-            </div>
-
-            <h3 class="h6 text-secondary mt-4 mb-2">BLE cards</h3>
-            <div class="d-flex align-items-center gap-2 ms-1">
-              <span class="small flex-grow-1" id="bleSummary">Off</span>
-              <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBle">
-                <i class="bi bi-person-badge"></i> Edit…
-              </button>
-            </div>
-
-            <h3 class="h6 text-secondary mt-4 mb-2">Server</h3>
-            <select class="form-select form-select-sm mb-2" id="fServer" required></select>
-            <div class="form-row-label">
-              <label>Address</label>
-              <input class="form-control form-control-sm" id="fServerHost" readonly>
-            </div>
-            <div class="form-row-label">
-              <label>Port</label>
-              <input class="form-control form-control-sm" id="fServerPort" readonly>
-            </div>
-            <!-- Only when the server has Traccar API access (Servers) -->
-            <div class="ms-1 d-none" id="traccarBox">
-              <div class="form-check d-none" id="traccarCreateRow">
-                <input class="form-check-input" type="checkbox" id="fTraccar" checked>
-                <label class="form-check-label" for="fTraccar">Create in Traccar</label>
-                <div class="form-text mt-0">
-                  Name, IMEI and model FMB920 (FMB003 with OBD). An existing device with this IMEI is only linked.
+          <form id="deviceForm" class="col-lg-5 d-flex flex-column" novalidate autocomplete="off">
+            <ul class="nav nav-tabs device-tabs flex-nowrap" role="tablist">
+              <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="tabDevice" data-bs-toggle="tab" data-bs-target="#paneDevice"
+                        type="button" role="tab"><i class="bi bi-truck"></i> Device</button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tabRoute" data-bs-toggle="tab" data-bs-target="#paneRoute"
+                        type="button" role="tab"><i class="bi bi-signpost-split"></i> Route</button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tabScenario" data-bs-toggle="tab" data-bs-target="#paneScenario"
+                        type="button" role="tab"><i class="bi bi-calendar-week"></i> Scenario <span class="tab-state d-none" id="tabStateScenario" title="On"></span></button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tabObd" data-bs-toggle="tab" data-bs-target="#paneObd"
+                        type="button" role="tab"><i class="bi bi-speedometer2"></i> OBD <span class="tab-state d-none" id="tabStateObd" title="On"></span></button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tabBle" data-bs-toggle="tab" data-bs-target="#paneBle"
+                        type="button" role="tab"><i class="bi bi-person-badge"></i> BLE <span class="tab-state d-none" id="tabStateBle" title="On"></span></button>
+              </li>
+            </ul>
+            <div class="tab-content device-panes">
+              <!-- Device: identity, recording, server -->
+              <div class="tab-pane fade show active" id="paneDevice" role="tabpanel">
+                <div class="form-row-label">
+                  <label for="fName">Name</label>
+                  <input class="form-control form-control-sm" id="fName" required>
+                </div>
+                <div class="form-row-label">
+                  <label for="fImei">IMEI</label>
+                  <div class="input-group input-group-sm">
+                    <input class="form-control" id="fImei" inputmode="numeric" maxlength="20" required>
+                    <button class="btn btn-outline-secondary" type="button" id="btnGenerateImei"
+                            title="Generate a valid test IMEI that no real device uses">
+                      <i class="bi bi-shuffle"></i> Generate
+                    </button>
+                  </div>
+                </div>
+                <div class="form-row-label">
+                  <label for="fInterval">Interval</label>
+                  <div class="input-group input-group-sm">
+                    <input type="number" class="form-control" id="fInterval" min="1" max="3600" required>
+                    <span class="input-group-text">s</span>
+                  </div>
+                </div>
+                <div class="form-row-label">
+                  <label for="fSpeed">Max speed</label>
+                  <div class="input-group input-group-sm">
+                    <input type="number" class="form-control" id="fSpeed" min="1" max="300" required>
+                    <span class="input-group-text">km/h</span>
+                  </div>
+                </div>
+                <div class="form-check ms-1 mb-2">
+                  <input class="form-check-input" type="checkbox" id="fRealistic" checked>
+                  <label class="form-check-label" for="fRealistic">Realistic driving</label>
+                  <div class="form-text mt-0" id="realisticHelp">
+                    Road speeds, acceleration, curves, traffic stops, idling and GPS noise.
+                    Max speed caps the vehicle (e.g. 80 for a truck).
+                  </div>
+                </div>
+                <h3 class="h6 text-secondary mt-3 mb-2">Server</h3>
+                <select class="form-select form-select-sm mb-2" id="fServer" required></select>
+                <div class="form-row-label">
+                  <label>Address</label>
+                  <input class="form-control form-control-sm" id="fServerHost" readonly>
+                </div>
+                <div class="form-row-label">
+                  <label>Port</label>
+                  <input class="form-control form-control-sm" id="fServerPort" readonly>
+                </div>
+                <!-- Only when the server has Traccar API access (Servers) -->
+                <div class="ms-1 d-none" id="traccarBox">
+                  <div class="form-check d-none" id="traccarCreateRow">
+                    <input class="form-check-input" type="checkbox" id="fTraccar" checked>
+                    <label class="form-check-label" for="fTraccar">Create in Traccar</label>
+                    <div class="form-text mt-0">
+                      Name, IMEI and model FMB920 (FMB003 with OBD). An existing device with this IMEI is only linked.
+                    </div>
+                  </div>
+                  <div class="d-flex align-items-center gap-2 d-none" id="traccarExistingRow">
+                    <span class="small flex-grow-1" id="traccarStatus"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" id="btnAddTraccar">
+                      <i class="bi bi-cloud-upload"></i> Add to Traccar
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div class="d-flex align-items-center gap-2 d-none" id="traccarExistingRow">
-                <span class="small flex-grow-1" id="traccarStatus"></span>
-                <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" id="btnAddTraccar">
-                  <i class="bi bi-cloud-upload"></i> Add to Traccar
+
+              <!-- Route: start, stops, end (click the map) -->
+              <div class="tab-pane fade" id="paneRoute" role="tabpanel">
+                <div class="form-row-label">
+                  <label for="fStart"><span class="dot dot-start"></span>Start</label>
+                  <input class="form-control form-control-sm" id="fStart" placeholder="click on the map" required>
+                </div>
+                <!-- Stops between start and end (filled by deviceForm.js) -->
+                <div id="stopRows"></div>
+                <div class="form-row-label stop-row">
+                  <label for="fEnd"><span class="dot dot-end"></span>End</label>
+                  <input class="form-control form-control-sm" id="fEnd" placeholder="click on the map" required>
+                  <button type="button" class="btn btn-sm stop-remove d-none" id="btnRemoveEnd"
+                          title="Remove the end – the last stop becomes the end"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="form-text mt-0 mb-1 ms-1 d-none" id="stopsHelp">
+                  Waiting time at each stop (engine running) · 0 min = only drive through.
+                </div>
+                <div class="small text-secondary mb-2 ms-1" id="routeInfo"></div>
+                <button class="btn btn-sm btn-link px-0" type="button" id="btnResetPoints">
+                  <i class="bi bi-arrow-counterclockwise"></i> Reset points
                 </button>
               </div>
+
+              <!-- Scenario: when the device drives -->
+              <div class="tab-pane fade" id="paneScenario" role="tabpanel">
+                <p class="small text-secondary mb-2">When the device drives. Times are local times of the app's time zone.</p>
+                <select class="form-select form-select-sm mb-2" id="scType">
+                  <option value="">Manual – drive once (Start / Stop)</option>
+                  <option value="times">Fixed times – e.g. to work and back</option>
+                  <option value="interval">Every N minutes</option>
+                  <option value="loop">Back and forth continuously</option>
+                </select>
+                <div id="scFields" class="d-none">
+                  <div class="form-row-label sc-times">
+                    <label for="scTimes">Departures</label>
+                    <input class="form-control form-control-sm" id="scTimes" placeholder="07:30, 16:30">
+                  </div>
+                  <div class="form-row-label sc-interval">
+                    <label for="scEvery">Every</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="scEvery" min="5" max="1440">
+                      <span class="input-group-text">min</span>
+                    </div>
+                  </div>
+                  <div class="form-row-label sc-interval sc-loop">
+                    <label for="scFrom">Active</label>
+                    <div class="input-group input-group-sm">
+                      <input type="time" class="form-control" id="scFrom">
+                      <span class="input-group-text">–</span>
+                      <input type="time" class="form-control" id="scTo">
+                    </div>
+                  </div>
+                  <div class="form-check ms-1 mb-2 sc-interval">
+                    <input class="form-check-input" type="checkbox" id="scRoundTrip">
+                    <label class="form-check-label" for="scRoundTrip">Round trip (A → B, wait, back to A)</label>
+                  </div>
+                  <div class="form-row-label sc-interval sc-loop">
+                    <label for="scDwell">Wait at end</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="scDwell" min="0" max="720">
+                      <span class="input-group-text">min</span>
+                    </div>
+                  </div>
+                  <div class="form-row-label">
+                    <label>Days</label>
+                    <div class="d-flex flex-wrap gap-1" id="scDays"></div>
+                  </div>
+                  <div class="form-row-label sc-times sc-interval">
+                    <label for="scJitter">Random ±</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="scJitter" min="0" max="60">
+                      <span class="input-group-text">min</span>
+                    </div>
+                  </div>
+                  <div class="small ms-1" id="scPreview"></div>
+                </div>
+              </div>
+
+              <!-- OBD-II values of an FMB003 -->
+              <div class="tab-pane fade" id="paneObd" role="tabpanel">
+                <p class="small text-secondary mb-2">
+                  OBD values are sent with Codec 8 Extended and change with the drive (mileage, fuel, coolant, RPM).
+                  In Traccar set the device model to <b>FMB003</b>.
+                </p>
+                <div class="form-check form-switch mb-3">
+                  <input class="form-check-input" type="checkbox" role="switch" id="obdEnabled">
+                  <label class="form-check-label" for="obdEnabled">Send OBD data</label>
+                </div>
+                <div class="form-row-label">
+                  <label for="obdCodec">Codec</label>
+                  <select class="form-select form-select-sm" id="obdCodec">
+                    <option value="8">Codec 8</option>
+                    <option value="8E">Codec 8 Extended</option>
+                  </select>
+                </div>
+                <div id="obdFields">
+                  <div class="form-row-label">
+                    <label for="obdVin">VIN</label>
+                    <div class="input-group input-group-sm">
+                      <input class="form-control mono" id="obdVin" maxlength="17" autocapitalize="characters">
+                      <button class="btn btn-outline-secondary" type="button" id="btnGenerateVin">
+                        <i class="bi bi-shuffle"></i> Generate
+                      </button>
+                    </div>
+                  </div>
+                  <div class="form-row-label">
+                    <label for="obdOdometer">Mileage</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="obdOdometer" min="0" max="2000000">
+                      <span class="input-group-text">km</span>
+                    </div>
+                  </div>
+                  <div class="form-row-label">
+                    <label for="obdService">Service in</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="obdService" min="0" max="100000">
+                      <span class="input-group-text">km</span>
+                    </div>
+                  </div>
+                  <div class="form-row-label">
+                    <label for="obdFuel">Fuel</label>
+                    <div class="input-group input-group-sm">
+                      <input type="number" class="form-control" id="obdFuel" min="0" max="100">
+                      <span class="input-group-text">% of</span>
+                      <input type="number" class="form-control" id="obdTank" min="20" max="200" title="Tank size">
+                      <span class="input-group-text">l</span>
+                    </div>
+                  </div>
+                  <div class="form-row-label">
+                    <label for="obdDtcs">Fault codes</label>
+                    <input class="form-control form-control-sm mono" id="obdDtcs" placeholder="none, e.g. P0420, P0171">
+                  </div>
+                  <div class="form-check ms-1">
+                    <input class="form-check-input" type="checkbox" id="obdWeakBattery">
+                    <label class="form-check-label" for="obdWeakBattery">Weak battery (low voltage while parked)</label>
+                  </div>
+                </div>
+                <div class="small text-danger mt-2" id="obdError"></div>
+              </div>
+
+              <!-- BLE driver cards -->
+              <div class="tab-pane fade" id="paneBle" role="tabpanel">
+                <p class="small text-secondary mb-2">
+                  Driver cards in the vehicle: beacons (Eddystone / iBeacon, IO 385 → Traccar
+                  <span class="mono">beacon1…</span>) or an iButton key (IO 78 → <span class="mono">driverUniqueId</span>).
+                  They ride along from ignition on to off; the strongest signal is the driver. Needs Codec 8 Extended.
+                </p>
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" role="switch" id="bleEnabled">
+                  <label class="form-check-label" for="bleEnabled">Send BLE cards</label>
+                </div>
+                <div id="bleFields">
+                  <div class="form-row-label">
+                    <label for="blePeriod">Beacon scan</label>
+                    <div class="input-group input-group-sm" style="max-width: 16rem">
+                      <span class="input-group-text">every</span>
+                      <input type="number" class="form-control" id="blePeriod" min="5" max="600">
+                      <span class="input-group-text">s</span>
+                    </div>
+                  </div>
+                  <div class="form-text mt-0 mb-2 ms-1">"Record Period on Move" of the beacon list (recommended 30 s).</div>
+                  <div id="bleCards"></div>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBleAdd">
+                    <i class="bi bi-plus-lg"></i> Add card
+                  </button>
+                </div>
+                <div class="small text-danger mt-2" id="bleError"></div>
+              </div>
             </div>
-            <div id="deviceFormError" class="alert alert-danger py-2 small d-none mt-3"></div>
+            <div id="deviceFormError" class="alert alert-danger py-2 small d-none mt-2 mb-0"></div>
           </form>
 
-          <div class="col-lg-8">
+          <div class="col-lg-7">
             <div id="formMap" class="map form-map"></div>
-            <button class="btn btn-sm btn-link px-0 mt-1" type="button" id="btnResetPoints">
-              <i class="bi bi-arrow-counterclockwise"></i> Reset points
-            </button>
           </div>
         </div>
       </div>
@@ -279,192 +431,6 @@
             <button class="btn btn-sm btn-primary" type="submit" id="btnServerSave">Add server</button>
           </div>
         </form>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ===== BLE cards modal (opened from the device dialog) ===== -->
-<div class="modal fade" id="bleModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title h5 text-secondary">BLE cards (driver identification)</h2>
-      </div>
-      <div class="modal-body">
-        <p class="small text-secondary mb-2">
-          Beacon cards (Eddystone / iBeacon) the tracker's beacon list sees in the vehicle – IO 385, sent with
-          Codec 8 Extended, in Traccar <span class="mono">beacon1…</span> – or an iButton key (IO 78, in Traccar
-          <span class="mono">driverUniqueId</span>). Cards get in when the ignition is switched on and get out
-          when it is switched off; the strongest signal is the driver.
-        </p>
-        <div class="form-check form-switch mb-2">
-          <input class="form-check-input" type="checkbox" role="switch" id="bleEnabled">
-          <label class="form-check-label" for="bleEnabled">Send BLE cards</label>
-        </div>
-        <div id="bleFields">
-          <div class="form-row-label">
-            <label for="blePeriod">Beacon scan</label>
-            <div class="input-group input-group-sm" style="max-width: 16rem">
-              <span class="input-group-text">every</span>
-              <input type="number" class="form-control" id="blePeriod" min="5" max="600">
-              <span class="input-group-text">s</span>
-            </div>
-          </div>
-          <div class="form-text mt-0 mb-2 ms-1">"Record Period on Move" of the beacon list (recommended 30 s).</div>
-          <div id="bleCards"></div>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBleAdd">
-            <i class="bi bi-plus-lg"></i> Add card
-          </button>
-        </div>
-        <div class="small text-danger mt-2" id="bleError"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" id="btnBleCancel">Cancel</button>
-        <button type="button" class="btn btn-primary" id="btnBleApply">Apply</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ===== OBD modal (opened from the device dialog) ===== -->
-<div class="modal fade" id="obdModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-  <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title h5 text-secondary">OBD (Teltonika FMB003)</h2>
-      </div>
-      <div class="modal-body">
-        <p class="small text-secondary mb-2">
-          OBD values are sent with Codec 8 Extended and change with the drive (mileage, fuel, coolant, RPM).
-          In Traccar set the device model to <b>FMB003</b>.
-        </p>
-        <div class="form-check form-switch mb-3">
-          <input class="form-check-input" type="checkbox" role="switch" id="obdEnabled">
-          <label class="form-check-label" for="obdEnabled">Send OBD data</label>
-        </div>
-        <div class="form-row-label">
-          <label for="obdCodec">Codec</label>
-          <select class="form-select form-select-sm" id="obdCodec">
-            <option value="8">Codec 8</option>
-            <option value="8E">Codec 8 Extended</option>
-          </select>
-        </div>
-        <div id="obdFields">
-          <div class="form-row-label">
-            <label for="obdVin">VIN</label>
-            <div class="input-group input-group-sm">
-              <input class="form-control mono" id="obdVin" maxlength="17" autocapitalize="characters">
-              <button class="btn btn-outline-secondary" type="button" id="btnGenerateVin">
-                <i class="bi bi-shuffle"></i> Generate
-              </button>
-            </div>
-          </div>
-          <div class="form-row-label">
-            <label for="obdOdometer">Mileage</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="obdOdometer" min="0" max="2000000">
-              <span class="input-group-text">km</span>
-            </div>
-          </div>
-          <div class="form-row-label">
-            <label for="obdService">Service in</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="obdService" min="0" max="100000">
-              <span class="input-group-text">km</span>
-            </div>
-          </div>
-          <div class="form-row-label">
-            <label for="obdFuel">Fuel</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="obdFuel" min="0" max="100">
-              <span class="input-group-text">% of</span>
-              <input type="number" class="form-control" id="obdTank" min="20" max="200" title="Tank size">
-              <span class="input-group-text">l</span>
-            </div>
-          </div>
-          <div class="form-row-label">
-            <label for="obdDtcs">Fault codes</label>
-            <input class="form-control form-control-sm mono" id="obdDtcs" placeholder="none, e.g. P0420, P0171">
-          </div>
-          <div class="form-check ms-1">
-            <input class="form-check-input" type="checkbox" id="obdWeakBattery">
-            <label class="form-check-label" for="obdWeakBattery">Weak battery (low voltage while parked)</label>
-          </div>
-        </div>
-        <div class="small text-danger mt-2" id="obdError"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" id="btnObdCancel">Cancel</button>
-        <button type="button" class="btn btn-primary" id="btnObdApply">Apply</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ===== Scenario modal (opened from the device dialog) ===== -->
-<div class="modal fade" id="scenarioModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-  <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 class="modal-title h5 text-secondary">Scenario</h2>
-      </div>
-      <div class="modal-body">
-        <p class="small text-secondary mb-2">When the device drives. Times are local times of the app's time zone.</p>
-        <select class="form-select form-select-sm mb-2" id="scType">
-          <option value="">Manual – drive once (Start / Stop)</option>
-          <option value="times">Fixed times – e.g. to work and back</option>
-          <option value="interval">Every N minutes</option>
-          <option value="loop">Back and forth continuously</option>
-        </select>
-        <div id="scFields" class="d-none">
-          <div class="form-row-label sc-times">
-            <label for="scTimes">Departures</label>
-            <input class="form-control form-control-sm" id="scTimes" placeholder="07:30, 16:30">
-          </div>
-          <div class="form-row-label sc-interval">
-            <label for="scEvery">Every</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="scEvery" min="5" max="1440">
-              <span class="input-group-text">min</span>
-            </div>
-          </div>
-          <div class="form-row-label sc-interval sc-loop">
-            <label for="scFrom">Active</label>
-            <div class="input-group input-group-sm">
-              <input type="time" class="form-control" id="scFrom">
-              <span class="input-group-text">–</span>
-              <input type="time" class="form-control" id="scTo">
-            </div>
-          </div>
-          <div class="form-check ms-1 mb-2 sc-interval">
-            <input class="form-check-input" type="checkbox" id="scRoundTrip">
-            <label class="form-check-label" for="scRoundTrip">Round trip (A → B, wait, back to A)</label>
-          </div>
-          <div class="form-row-label sc-interval sc-loop">
-            <label for="scDwell">Wait at end</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="scDwell" min="0" max="720">
-              <span class="input-group-text">min</span>
-            </div>
-          </div>
-          <div class="form-row-label">
-            <label>Days</label>
-            <div class="d-flex flex-wrap gap-1" id="scDays"></div>
-          </div>
-          <div class="form-row-label sc-times sc-interval">
-            <label for="scJitter">Random ±</label>
-            <div class="input-group input-group-sm">
-              <input type="number" class="form-control" id="scJitter" min="0" max="60">
-              <span class="input-group-text">min</span>
-            </div>
-          </div>
-          <div class="small ms-1" id="scPreview"></div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" id="btnScenarioCancel">Cancel</button>
-        <button type="button" class="btn btn-primary" id="btnScenarioApply">Apply</button>
       </div>
     </div>
   </div>

@@ -1,24 +1,26 @@
 """
-"New device" / "Edit device" dialog: form on the left, route picker map on the right
-(same workflow as the web UI: click start, click end, drag to adjust).
+"New device" / "Edit device" dialog: tabs on the left (Device, Route, Scenario, OBD, BLE), route picker
+map on the right (same workflow as the web UI: click start, click end, drag to adjust).
 """
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from core import database, models, services
 
-from .ble_dialog import BleDialog, summary as ble_summary
+from .ble_dialog import BleWidget
 from .map_view import MapView
-from .obd_dialog import ObdDialog, summary as obd_summary
-from .scenario_widget import ScenarioDialog, summary
+from .obd_dialog import ObdWidget
+from .scenario_widget import ScenarioWidget
 from .tasks import error_text, run_async
 
 HINT = ("Click the map to set the start, then the end. Every further click adds a new end - "
         "the previous end becomes a stop.")
 DEFAULT_DWELL_MIN = 5   # waiting time of a new stop
+TAB_DEVICE, TAB_ROUTE, TAB_SCENARIO, TAB_OBD, TAB_BLE = range(5)
+TAB_NAMES = ["Device", "Route", "Scenario", "OBD", "BLE"]
 
 
 def parse_lat_lon(text):
@@ -55,16 +57,12 @@ class DeviceDialog(QDialog):
         self._saved_distance_m = None   # length of the saved route (edit), shown until a new preview
         self.preview = None      # route generated in this dialog
         self.saved_duration_s = 0  # duration of the saved route (edit), for the scenario preview
-        self.scenario = None       # scenario saved with the device (None = manual)
-        self.obd, self.codec = None, "8"   # OBD settings shown in the summary
-        self.obd_edited = False    # only edited OBD settings are saved (a running device counts its mileage)
-        self.ble, self.ble_edited = None, False   # BLE cards shown in the summary; saved only when edited
         self.saved_device = None   # the device as saved (edit): server and Traccar link
         self._route_request = 0  # ignores answers to outdated route requests
         self._alive = True       # background results may arrive after the dialog closed
 
         self.setWindowTitle("Edit device" if device_id else "New device")
-        self.resize(1150, 680)
+        self.resize(1150, 700)
         self._build_ui()
         self._build_stop_rows()
         self._load_servers()
@@ -74,7 +72,8 @@ class DeviceDialog(QDialog):
     # --- UI ------------------------------------------------------------------
 
     def _build_ui(self):
-        form = QFormLayout()
+        # --- Device ---
+        device_form = QFormLayout()
         self.name = QLineEdit()
         self.imei = QLineEdit()
         self.imei.setMaxLength(20)
@@ -87,10 +86,53 @@ class DeviceDialog(QDialog):
         imei_row = QHBoxLayout()
         imei_row.addWidget(self.imei, 1)
         imei_row.addWidget(self.generate_btn)
-        form.addRow("Name", self.name)
-        form.addRow("IMEI", imei_row)
+        device_form.addRow("Name", self.name)
+        device_form.addRow("IMEI", imei_row)
 
-        form.addRow(self._section("Route"))
+        self.interval = QSpinBox()
+        self.interval.setRange(1, 3600)
+        self.interval.setValue(5)
+        self.interval.setSuffix(" s")
+        self.speed = QDoubleSpinBox()
+        self.speed.setRange(1, 300)
+        self.speed.setDecimals(0)
+        self.speed.setValue(130)
+        self.speed.setSuffix(" km/h")
+        self.realistic = QCheckBox("Realistic driving")
+        self.realistic.setChecked(True)
+        self.realistic.setToolTip("Road speeds, acceleration, curves, traffic stops, idling and GPS noise.\n"
+                                  "Max speed caps the vehicle (e.g. 80 for a truck).")
+        device_form.addRow("Interval", self.interval)
+        device_form.addRow("Max speed", self.speed)
+        device_form.addRow("", self.realistic)
+
+        device_form.addRow(self._section("Server"))
+        self.server = QComboBox()
+        self.server.currentIndexChanged.connect(self._show_server_details)
+        self.server_host = QLabel()
+        self.server_port = QLabel()
+        device_form.addRow("Server", self.server)
+        device_form.addRow("Address", self.server_host)
+        device_form.addRow("Port", self.server_port)
+
+        # Only for servers with Traccar API access (Servers…).
+        self.traccar_create = QCheckBox("Create in Traccar")
+        self.traccar_create.setChecked(True)
+        self.traccar_create.setToolTip("Name, IMEI and model FMB920 (FMB003 with OBD).\n"
+                                       "An existing device with this IMEI is only linked.")
+        self.traccar_status = QLabel()
+        self.traccar_status.setWordWrap(True)
+        self.traccar_btn = QPushButton("Add to Traccar")
+        self.traccar_btn.clicked.connect(self._add_to_traccar)
+        traccar_row = QHBoxLayout()
+        traccar_row.addWidget(self.traccar_create)
+        traccar_row.addWidget(self.traccar_status, 1)
+        traccar_row.addWidget(self.traccar_btn)
+        self.traccar_label = QLabel("Traccar")
+        device_form.addRow(self.traccar_label, traccar_row)
+
+        # --- Route ---
+        form = QFormLayout()
         self.start_edit = QLineEdit()
         self.start_edit.setPlaceholderText("click on the map")
         self.end_edit = QLineEdit()
@@ -114,79 +156,36 @@ class DeviceDialog(QDialog):
         self.route_info = QLabel(HINT)
         self.route_info.setWordWrap(True)
         form.addRow("", self.route_info)
+        reset = QPushButton("Reset points")
+        reset.clicked.connect(self._reset_points)
+        reset_row = QHBoxLayout()
+        reset_row.addWidget(reset)
+        reset_row.addStretch()
+        form.addRow("", reset_row)
 
-        self.interval = QSpinBox()
-        self.interval.setRange(1, 3600)
-        self.interval.setValue(5)
-        self.interval.setSuffix(" s")
-        self.speed = QDoubleSpinBox()
-        self.speed.setRange(1, 300)
-        self.speed.setDecimals(0)
-        self.speed.setValue(130)
-        self.speed.setSuffix(" km/h")
-        self.realistic = QCheckBox("Realistic driving")
-        self.realistic.setChecked(True)
-        self.realistic.setToolTip("Road speeds, acceleration, curves, traffic stops, idling and GPS noise.\n"
-                                  "Max speed caps the vehicle (e.g. 80 for a truck).")
-        form.addRow("Interval", self.interval)
-        form.addRow("Max speed", self.speed)
-        form.addRow("", self.realistic)
+        # --- Scenario ---
+        scenario_intro = QLabel("When the device drives. Times are local times of the app's time zone.")
+        scenario_intro.setWordWrap(True)
+        scenario_intro.setStyleSheet("color: #666;")
+        self.scenario_widget = ScenarioWidget()
+        self.scenario_widget.changed.connect(self._update_scenario_preview)
+        scenario_box = QVBoxLayout()
+        scenario_box.addWidget(scenario_intro)
+        scenario_box.addWidget(self.scenario_widget)
 
-        form.addRow(self._section("Scenario"))
-        # Edited in its own dialog, so this dialog keeps its size.
-        self.scenario_label = QLabel(summary(None))
-        self.scenario_label.setWordWrap(True)
-        scenario_btn = QPushButton("Edit…")
-        scenario_btn.clicked.connect(self._edit_scenario)
-        scenario_row = QHBoxLayout()
-        scenario_row.addWidget(self.scenario_label, 1)
-        scenario_row.addWidget(scenario_btn)
-        form.addRow(scenario_row)
+        # --- OBD and BLE ---
+        self.obd_widget = ObdWidget()
+        self.ble_widget = BleWidget()
+        # Beacons need Codec 8 Extended - the OBD tab locks its codec while BLE is on.
+        self.ble_widget.enabled_changed.connect(self.obd_widget.require_extended)
+        self.ble_widget.enabled_changed.connect(lambda _on: self._show_tab_states())
+        self.obd_widget.enabled.toggled.connect(lambda _on: self._show_tab_states())
 
-        form.addRow(self._section("OBD (FMB003)"))
-        self.obd_label = QLabel(obd_summary(None))
-        self.obd_label.setWordWrap(True)
-        obd_btn = QPushButton("Edit…")
-        obd_btn.clicked.connect(self._edit_obd)
-        obd_row = QHBoxLayout()
-        obd_row.addWidget(self.obd_label, 1)
-        obd_row.addWidget(obd_btn)
-        form.addRow(obd_row)
-
-        form.addRow(self._section("BLE cards"))
-        self.ble_label = QLabel(ble_summary(None))
-        self.ble_label.setWordWrap(True)
-        ble_btn = QPushButton("Edit…")
-        ble_btn.clicked.connect(self._edit_ble)
-        ble_row = QHBoxLayout()
-        ble_row.addWidget(self.ble_label, 1)
-        ble_row.addWidget(ble_btn)
-        form.addRow(ble_row)
-
-        form.addRow(self._section("Server"))
-        self.server = QComboBox()
-        self.server.currentIndexChanged.connect(self._show_server_details)
-        self.server_host = QLabel()
-        self.server_port = QLabel()
-        form.addRow("Server", self.server)
-        form.addRow("Address", self.server_host)
-        form.addRow("Port", self.server_port)
-
-        # Only for servers with Traccar API access (Servers…).
-        self.traccar_create = QCheckBox("Create in Traccar")
-        self.traccar_create.setChecked(True)
-        self.traccar_create.setToolTip("Name, IMEI and model FMB920 (FMB003 with OBD).\n"
-                                       "An existing device with this IMEI is only linked.")
-        self.traccar_status = QLabel()
-        self.traccar_status.setWordWrap(True)
-        self.traccar_btn = QPushButton("Add to Traccar")
-        self.traccar_btn.clicked.connect(self._add_to_traccar)
-        traccar_row = QHBoxLayout()
-        traccar_row.addWidget(self.traccar_create)
-        traccar_row.addWidget(self.traccar_status, 1)
-        traccar_row.addWidget(self.traccar_btn)
-        self.traccar_label = QLabel("Traccar")
-        form.addRow(self.traccar_label, traccar_row)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        for name, content in zip(TAB_NAMES, (device_form, form, scenario_box, self.obd_widget, self.ble_widget)):
+            self.tabs.addTab(self._tab_page(content), name)
+        self.tabs.currentChanged.connect(self._tab_changed)
 
         self.error = QLabel()
         self.error.setWordWrap(True)
@@ -194,31 +193,20 @@ class DeviceDialog(QDialog):
         self.error.hide()
 
         left = QVBoxLayout()
-        left.addLayout(form)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.addWidget(self.tabs, 1)
         left.addWidget(self.error)
-        left.addStretch()
         left_widget = QWidget()
         left_widget.setLayout(left)
-        # The form is taller than the dialog -> scrollable column.
-        left_scroll = QScrollArea()
-        left_scroll.setWidget(left_widget)
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QFrame.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setFixedWidth(400)
+        left_widget.setFixedWidth(450)
 
         self.map = MapView(self)
         self.map.clicked.connect(self._map_clicked)
         self.map.marker_moved.connect(self._marker_moved)
-        reset = QPushButton("Reset points")
-        reset.clicked.connect(self._reset_points)
-        right = QVBoxLayout()
-        right.addWidget(self.map, 1)
-        right.addWidget(reset, 0, Qt.AlignLeft)
 
         body = QHBoxLayout()
-        body.addWidget(left_scroll)
-        body.addLayout(right, 1)
+        body.addWidget(left_widget)
+        body.addWidget(self.map, 1)
 
         self.cancel_btn = QPushButton("Cancel")
         self.save_new_btn = QPushButton("Save and new")
@@ -244,6 +232,34 @@ class DeviceDialog(QDialog):
         button.setToolTip(tooltip)
         button.setAutoRaise(True)
         return button
+
+    @staticmethod
+    def _tab_page(content):
+        """A tab with its own vertical scroll bar (long OBD / BLE settings)."""
+        inner = QWidget()
+        box = QVBoxLayout(inner)
+        if isinstance(content, QWidget):
+            box.addWidget(content)
+        else:
+            box.addLayout(content)
+        box.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidget(inner)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        return scroll
+
+    def _show_tab_states(self):
+        """A dot on the tabs of settings that are switched on."""
+        on = {TAB_SCENARIO: self.scenario_widget.value() is not None,
+              TAB_OBD: self.obd_widget.is_on(), TAB_BLE: self.ble_widget.is_on()}
+        for index, active in on.items():
+            self.tabs.setTabText(index, TAB_NAMES[index] + (" ●" if active else ""))
+
+    def _tab_changed(self, index):
+        if index == TAB_SCENARIO:
+            self._update_scenario_preview()     # the route may have changed meanwhile
 
     @staticmethod
     def _section(title):
@@ -328,9 +344,10 @@ class DeviceDialog(QDialog):
         self.speed.setValue(d["speed_kmh"])
         self.realistic.setChecked(d["realistic"])
         self._load_servers(d["server_id"])
-        self._set_scenario(d["scenario"])
-        self._set_obd(d["obd"], d["codec"])
-        self._set_ble(d["ble"])
+        self.obd_widget.load(d["obd"], d["codec"])
+        self.ble_widget.load(d["ble"])    # after OBD: may lock its codec to 8E
+        self.scenario_widget.load(d["scenario"])
+        self._show_tab_states()
         if d["route"]:
             self.saved_duration_s = d["route"]["duration_s"]
             self.start, self.end = d["route"]["start"], d["route"]["end"]
@@ -344,6 +361,7 @@ class DeviceDialog(QDialog):
     # --- Route picking -----------------------------------------------------------
 
     def _map_clicked(self, lat, lon):
+        self.tabs.setCurrentIndex(TAB_ROUTE)    # show what the click changed
         if self.start is None:
             self.start = [lat, lon]
         elif self.end is None:
@@ -503,39 +521,15 @@ class DeviceDialog(QDialog):
 
     # --- Scenario ------------------------------------------------------------------------
 
-    def _set_scenario(self, scenario):
-        self.scenario = scenario
-        self.scenario_label.setText(summary(scenario))
-
-    def _edit_scenario(self):
-        duration = (self.preview or {}).get("duration_s") or self.saved_duration_s
-        dialog = ScenarioDialog(self, self.scenario, duration, self.device_id, self._stops_minutes() * 60)
-        if dialog.exec() == QDialog.Accepted:
-            self._set_scenario(dialog.scenario)
-
-    # --- OBD -----------------------------------------------------------------------------
-
-    def _set_obd(self, obd, codec, edited=False):
-        self.obd, self.codec, self.obd_edited = obd, codec, edited
-        self.obd_label.setText(obd_summary(obd, codec))
-
-    def _edit_obd(self):
-        dialog = ObdDialog(self, {**self.obd, "codec": self.codec} if self.obd else None)
-        if dialog.exec() == QDialog.Accepted:
-            self._set_obd(dialog.obd, dialog.obd["codec"], edited=True)
-
-    # --- BLE cards -----------------------------------------------------------------------
-
-    def _set_ble(self, ble_settings, edited=False):
-        self.ble, self.ble_edited = ble_settings, edited
-        self.ble_label.setText(ble_summary(ble_settings))
-
-    def _edit_ble(self):
-        dialog = BleDialog(self, self.ble)
-        if dialog.exec() == QDialog.Accepted:
-            self._set_ble(dialog.ble, edited=True)
-            if dialog.ble["enabled"] and self.obd:
-                self._set_obd(self.obd, "8E", self.obd_edited)   # beacons need Codec 8 Extended
+    def _update_scenario_preview(self):
+        self._show_tab_states()
+        try:
+            self.scenario_widget.show_preview(services.scenario_preview({
+                "scenario": self.scenario_widget.value(),
+                "duration_s": (self.preview or {}).get("duration_s") or self.saved_duration_s,
+                "device_id": self.device_id, "stops_s": self._stops_minutes() * 60}))
+        except services.ServiceError as err:
+            self.scenario_widget.show_preview(error=err.message)
 
     # --- Save --------------------------------------------------------------------------
 
@@ -550,6 +544,7 @@ class DeviceDialog(QDialog):
     def _save(self, keep_open):
         self._show_error(None)
         if not self.start or not self.end:
+            self.tabs.setCurrentIndex(TAB_ROUTE)
             self._show_error("Please select start and end point on the map.")
             return
         if self.server.currentData() is None:
@@ -562,7 +557,7 @@ class DeviceDialog(QDialog):
             "interval_s": self.interval.value(),
             "speed_kmh": self.speed.value(),
             "realistic": self.realistic.isChecked(),
-            "scenario": self.scenario,
+            "scenario": self.scenario_widget.value(),
             "server_id": self.server.currentData(),
             "start": self.start,
             "end": self.end,
@@ -571,10 +566,11 @@ class DeviceDialog(QDialog):
         # Send the previewed route so GraphHopper is not called twice.
         if self.preview:
             payload["route"] = self.preview
-        if self.obd_edited:
-            payload["obd"] = self.obd
-        if self.ble_edited:
-            payload["ble"] = self.ble
+        # Only edited OBD / BLE settings are saved (a running device counts its mileage).
+        if self.obd_widget.value() is not None:
+            payload["obd"] = self.obd_widget.value()
+        if self.ble_widget.value() is not None:
+            payload["ble"] = self.ble_widget.value()
         # New device on a server with Traccar API access: create it in Traccar too.
         server = next((s for s in self.servers if s["id"] == self.server.currentData()), None)
         if not self.device_id and server and server["has_api"] and self.traccar_create.isChecked():
@@ -610,10 +606,12 @@ class DeviceDialog(QDialog):
         if keep_open:
             self.name.clear()
             self.imei.clear()
-            self._set_scenario(None)
-            self._set_obd(None, "8")
-            self._set_ble(None)
+            self.obd_widget.load(None, "8")
+            self.ble_widget.load(None)
+            self.scenario_widget.load(None)
+            self._show_tab_states()
             self._reset_points()
+            self.tabs.setCurrentIndex(TAB_DEVICE)
             self.name.setFocus()
         else:
             self.accept()

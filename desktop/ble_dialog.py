@@ -1,12 +1,12 @@
 """
 BLE driver cards of a device (see core/ble.py): beacon cards (Eddystone / iBeacon, IO 385) and
-iButton keys (IO 78). Edited in its own window like the OBD settings; the device dialog keeps
-the result until the device is saved.
+iButton keys (IO 78). BleWidget is the "BLE" tab of the device dialog; only edited settings are
+saved (validated by services.parse_ble when the device is saved).
 """
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from core import ble, services
@@ -18,21 +18,13 @@ PLACEHOLDER = {"eddystone": "Namespace:Instance (20 + 12 hex)", "ibeacon": "UUID
 DAY_NAMES = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
 
-def summary(ble_settings):
-    """One-line description, e.g. 'On · 2 cards (Anna, Ben) · scan every 30 s'."""
-    cards = (ble_settings or {}).get("cards") or []
-    count = f"{len(cards)} card{'' if len(cards) == 1 else 's'}"
-    if not ble_settings or not ble_settings["enabled"]:
-        return f"Off · {count}" if cards else "Off"
-    return f"On · {count} ({', '.join(c['name'] for c in cards)}) · scan every {ble_settings['period_s']} s"
-
-
 class CardRow(QFrame):
     """One card: name, type, id (+ Generate), role, signal, chance, days."""
+    changed = Signal()
 
-    def __init__(self, dialog, card):
+    def __init__(self, panel, card):
         super().__init__()
-        self.dialog = dialog
+        self.panel = panel
         self.setFrameShape(QFrame.StyledPanel)
 
         self.name = QLineEdit(card["name"])
@@ -42,7 +34,7 @@ class CardRow(QFrame):
         remove = QToolButton()
         remove.setText("✕")
         remove.setToolTip("Remove card")
-        remove.clicked.connect(lambda: dialog.remove_row(self))
+        remove.clicked.connect(lambda: panel.remove_row(self))
         self.id = QLineEdit(card["id"])
         generate = QPushButton("Generate")
         generate.clicked.connect(self._generate)
@@ -90,6 +82,9 @@ class CardRow(QFrame):
         self.type.currentIndexChanged.connect(self._type_changed)
         self.role.currentIndexChanged.connect(
             lambda: self.rssi.setValue(ble.ROLES[self.role.currentData()]))   # typical signal of the role
+        for signal in (self.name.textChanged, self.id.textChanged, self.role.currentIndexChanged,
+                       self.rssi.valueChanged, self.chance.valueChanged, *(b.toggled for b in self.days)):
+            signal.connect(lambda *_: self.changed.emit())
         self._show_type()
 
     @staticmethod
@@ -110,9 +105,10 @@ class CardRow(QFrame):
     def _type_changed(self):
         self.id.clear()         # another format - generate or enter a new id
         self._show_type()
+        self.changed.emit()
 
     def _generate(self):
-        others = [r.card() for r in self.dialog.rows if r is not self]
+        others = [r.card() for r in self.panel.rows if r is not self]
         self.id.setText(services.new_ble_card_id(self.type.currentData(), others))
 
     def card(self):
@@ -121,71 +117,71 @@ class CardRow(QFrame):
                 "days": [n for n, box in enumerate(self.days) if box.isChecked()]}
 
 
-class BleDialog(QDialog):
-    def __init__(self, parent, ble_settings):
-        super().__init__(parent)
-        self.setWindowTitle("BLE cards (driver identification)")
-        self.resize(720, 560)
-        self.ble = ble_settings
-        b = ble_settings or {"enabled": False, "period_s": ble.DEFAULT_PERIOD_S, "cards": []}
-        self.rows = []
+class BleWidget(QWidget):
+    enabled_changed = Signal(bool)     # beacons need Codec 8 Extended (the OBD tab follows)
 
-        intro = QLabel("Beacon cards (Eddystone / iBeacon) the tracker's beacon list sees in the vehicle - IO 385, "
-                       "sent with Codec 8 Extended, in Traccar <i>beacon1…</i> - or an iButton key (IO 78, in "
-                       "Traccar <i>driverUniqueId</i>). Cards get in when the ignition is switched on and get out "
-                       "when it is switched off; the strongest signal is the driver.")
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.rows = []
+        self.edited = False
+
+        intro = QLabel("Driver cards in the vehicle: beacons (Eddystone / iBeacon, IO 385 → Traccar <i>beacon1…</i>) "
+                       "or an iButton key (IO 78 → <i>driverUniqueId</i>). They ride along from ignition on to off; "
+                       "the strongest signal is the driver. Needs Codec 8 Extended.")
         intro.setWordWrap(True)
         intro.setStyleSheet("color: #666;")
 
         self.enabled = QCheckBox("Send BLE cards")
-        self.enabled.setChecked(b["enabled"])
+        self.enabled.toggled.connect(self._enabled_toggled)
         self.period = QSpinBox()
         self.period.setRange(5, 600)
         self.period.setSuffix(" s")
-        self.period.setValue(b["period_s"])
         self.period.setToolTip('"Record Period on Move" of the beacon list (recommended 30 s)')
+        self.period.valueChanged.connect(self._mark_edited)
         period_row = QHBoxLayout()
         period_row.addWidget(QLabel("Beacon scan every"))
         period_row.addWidget(self.period)
         period_row.addStretch()
 
         self.cards_box = QVBoxLayout()
-        self.cards_box.addStretch()
-        holder = QWidget()
-        holder.setLayout(self.cards_box)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setWidget(holder)
         add_btn = QPushButton("Add card")
         add_btn.clicked.connect(self._add_card)
         add_row = QHBoxLayout()
         add_row.addWidget(add_btn)
         add_row.addStretch()
 
-        self.error = QLabel()
-        self.error.setStyleSheet("color: #c0392b;")
-        self.error.setWordWrap(True)
-        buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Apply).clicked.connect(self._apply)
-        buttons.rejected.connect(self.reject)
-
         layout = QVBoxLayout(self)
         layout.addWidget(intro)
         layout.addWidget(self.enabled)
         layout.addLayout(period_row)
-        layout.addWidget(scroll, 1)
+        layout.addLayout(self.cards_box)
         layout.addLayout(add_row)
-        layout.addWidget(self.error)
-        layout.addWidget(buttons)
+        layout.addStretch()
+        self.load(None)
 
+    def load(self, ble_settings):
+        b = ble_settings or {"enabled": False, "period_s": ble.DEFAULT_PERIOD_S, "cards": []}
+        for row in list(self.rows):
+            self._drop(row)
+        self.enabled.setChecked(b["enabled"])
+        self.period.setValue(b["period_s"])
         for card in b["cards"]:
             self._add_row(card)
+        self.edited = False
+        self.enabled_changed.emit(b["enabled"])
+
+    def _mark_edited(self, *_):
+        self.edited = True
+
+    def _enabled_toggled(self, on):
+        self.edited = True
+        self.enabled_changed.emit(on)
 
     def _add_row(self, card):
         row = CardRow(self, card)
+        row.changed.connect(self._mark_edited)
         self.rows.append(row)
-        self.cards_box.insertWidget(self.cards_box.count() - 1, row)    # before the stretch
+        self.cards_box.addWidget(row)
 
     def _add_card(self):
         cards = [r.card() for r in self.rows]
@@ -194,17 +190,23 @@ class BleDialog(QDialog):
         self._add_row({"name": f"Card {len(cards) + 1}", "type": card_type,
                        "id": services.new_ble_card_id(card_type, cards), "role": role, "rssi": ble.ROLES[role],
                        "chance_pct": 100, "days": list(range(7))})
+        self.edited = True
 
-    def remove_row(self, row):
+    def _drop(self, row):
         self.rows.remove(row)
         row.setParent(None)
         row.deleteLater()
 
-    def _apply(self):
-        try:
-            self.ble = services.parse_ble({"enabled": self.enabled.isChecked(), "period_s": self.period.value(),
-                                           "cards": [r.card() for r in self.rows]})
-        except services.ServiceError as err:
-            self.error.setText(err.message)
-            return
-        self.accept()
+    def remove_row(self, row):
+        self._drop(row)
+        self.edited = True
+
+    def is_on(self):
+        return self.enabled.isChecked()
+
+    def value(self):
+        """The settings to save, or None when they were not edited (the stored values are kept)."""
+        if not self.edited:
+            return None
+        return {"enabled": self.enabled.isChecked(), "period_s": self.period.value(),
+                "cards": [r.card() for r in self.rows]}

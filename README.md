@@ -6,6 +6,8 @@ they stream positions to **Traccar** (or any Teltonika-compatible server) using 
 **Codec 8 AVL** protocol over TCP.
 
 Built to test GPS tracking servers, alarms and notifications without real hardware or driving around.
+Devices can also send **OBD data** (FMB003) and **BLE driver cards** (Eddystone / iBeacon beacons, iButton keys)
+for testing driver identification.
 
 It comes with two interfaces on top of the same core:
 
@@ -136,7 +138,8 @@ allowed use.
 1. **Servers:** click **Servers** in the header and add your Traccar server. Teltonika's default port in Traccar is **5027**.
    Optionally enter the **Traccar API** access (address of the web interface, e.g. `http://10.40.1.114:8082`,
    login and password) and click **Test**. Then the emulator can create its devices in Traccar for you.
-2. **Add a device:** click **+** in the *Devices* panel.
+2. **Add a device:** click **+** in the *Devices* panel. The dialog has tabs (**Device**, **Route**, **Scenario**, **OBD**,
+   **BLE**) and fits on one screen; a dot marks the features that are switched on. Clicking the map opens *Route*.
    - Enter a name and an IMEI (normally 15 digits), or click **Generate**. It creates a valid,
      unused IMEI from the test range `00…`, which is never assigned to real devices, so it can't
      clash with a real tracker on a shared server.
@@ -150,8 +153,8 @@ allowed use.
      (e.g. 130 for a car, 80 for a truck) and the server, then click **Save**.
    - **Realistic driving** is on by default. Switch it off for a simple constant-speed drive,
      which is handy for quick protocol tests.
-   - **Scenario:** *Manual* drives the route once. Click **Edit…** next to *Scenario* to drive on a
-     schedule instead (see [Scenarios](#scenarios)). The scenario window shows the next departures.
+   - **Scenario:** *Manual* drives the route once. On the **Scenario** tab choose a schedule instead
+     (see [Scenarios](#scenarios)); the tab shows the next departures.
 3. Click **Start** on a device, or **Start all**.
 4. **Events:** select a running device and use **Event ▾** in the map header.
 5. **Search:** type in the field above the device list to show only matching devices (list and map).
@@ -260,7 +263,7 @@ To get notified, go to **Settings → Notifications → +**, choose type **Alarm
 
 ## OBD-II data (FMB003)
 
-In the device dialog, **OBD → Edit…** turns on OBD data. It switches the device to **Codec 8 Extended**,
+In the device dialog, the **OBD** tab turns on OBD data. It switches the device to **Codec 8 Extended**,
 which a real FMB003 uses for IO ids above 255, the VIN and the fault codes. Settings: VIN (**Generate**
 creates a realistic one with a valid check digit), mileage, km to the next service, fuel level and tank
 size, stored fault codes and a weak battery. While the device drives, mileage, fuel, service distance and
@@ -299,7 +302,7 @@ OBD events (**Event ▾**, only for devices with OBD): *Set fault code* (adds a 
 
 ## BLE driver cards
 
-In the device dialog, **BLE cards → Edit…** adds the cards of the people who use the vehicle. It switches
+In the device dialog, the **BLE** tab adds the cards of the people who use the vehicle. It switches
 the device to **Codec 8 Extended** (beacon data has variable length). Per card:
 
 - **Type and id:** *Eddystone* `Namespace:Instance` (20 + 12 hex), *iBeacon* `UUID:Major:Minor`
@@ -349,7 +352,7 @@ python -m desktop
 - **Internet:** the map (OpenStreetMap tiles, Leaflet) and route generation need an internet connection.
 
 **Add / edit a device:** click the map for the start and end point. The route is generated in the background
-and the markers can be dragged. The scenario, OBD and BLE cards are edited in their own dialogs (**Edit…**).
+and the markers can be dragged. The dialog has the same tabs as the web UI (Device, Route, Scenario, OBD, BLE).
 
 ## Running the web app without Docker
 

@@ -1,8 +1,8 @@
-// BLE driver cards of a device (see core/ble.py): a one-line summary in the device dialog,
-// edited in its own "BLE cards" modal so the device dialog keeps its size.
+// BLE driver cards of a device (see core/ble.py), edited in the "BLE" tab of the device dialog.
+// Only edited settings are sent; the server validates them when the device is saved.
 
 import { api } from './api.js';
-import { bleText, esc } from './ui.js';
+import { esc } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const DEFAULTS = { enabled: false, period_s: 30, cards: [] };
@@ -16,36 +16,23 @@ const PLACEHOLDER = {
 const DAY_NAMES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
-export function initBleForm({ deviceModal }) {
-  const modal = new bootstrap.Modal($('bleModal'));
-  let current = { ...DEFAULTS };   // settings shown in the summary
+export function initBleForm({ onEnabledChange = () => {} } = {}) {
   let edited = false;              // only edited settings are sent
-  let cards = [];                  // cards while the modal is open
-
-  function showSummary() {
-    $('bleSummary').textContent = bleText(current);
-  }
+  let cards = [];                  // the cards shown in the tab
 
   function load(ble) {
-    current = { ...DEFAULTS, ...(ble || {}) };
-    edited = false;
-    showSummary();
-  }
-
-  // ---- modal (the device dialog hides while it is open, like the OBD modal) ----
-
-  $('btnBle').addEventListener('click', () => {
+    const b = { ...DEFAULTS, ...(ble || {}) };
     $('bleError').textContent = '';
-    $('bleEnabled').checked = current.enabled;
-    $('blePeriod').value = current.period_s;
-    cards = current.cards.map((c) => ({ ...c, days: [...c.days] }));
+    $('bleEnabled').checked = b.enabled;
+    $('blePeriod').value = b.period_s;
+    cards = b.cards.map((c) => ({ ...c, days: [...c.days] }));
+    edited = false;
     renderCards();
     showFields();
-    $('deviceModal').addEventListener('hidden.bs.modal', () => modal.show(), { once: true });
-    deviceModal.hide();
-  });
-  $('bleModal').addEventListener('hidden.bs.modal', () => deviceModal.show());
-  $('btnBleCancel').addEventListener('click', () => modal.hide());
+  }
+
+  $('paneBle').addEventListener('input', () => { edited = true; });
+  $('paneBle').addEventListener('change', () => { edited = true; });
   $('bleEnabled').addEventListener('change', showFields);
 
   $('btnBleAdd').addEventListener('click', async () => {
@@ -60,28 +47,15 @@ export function initBleForm({ deviceModal }) {
       $('bleError').textContent = err.message;
     }
     cards.push(card);
+    edited = true;
     renderCards();
   });
 
-  $('btnBleApply').addEventListener('click', async () => {
-    $('bleError').textContent = '';
-    readCards();
-    try {
-      // The server validates and normalizes the ids (lower case, Major/Minor decimal, ...).
-      current = await api.ble.check({
-        enabled: $('bleEnabled').checked, period_s: Number($('blePeriod').value), cards,
-      });
-    } catch (err) {
-      $('bleError').textContent = err.message;
-      return;
-    }
-    edited = true;
-    showSummary();
-    modal.hide();
-  });
-
   function showFields() {
-    $('bleFields').classList.toggle('opacity-50', !$('bleEnabled').checked);
+    const enabled = $('bleEnabled').checked;
+    $('bleFields').classList.toggle('opacity-50', !enabled);
+    $('tabStateBle').classList.toggle('d-none', !enabled);
+    onEnabledChange(enabled);
   }
 
   function options(map, selected) {
@@ -166,6 +140,7 @@ export function initBleForm({ deviceModal }) {
     if (!btn) return;
     readCards();
     const i = Number(btn.closest('.ble-card').dataset.i);
+    edited = true;
     if (btn.dataset.act === 'remove') {
       cards.splice(i, 1);
     } else {
@@ -181,7 +156,11 @@ export function initBleForm({ deviceModal }) {
   return {
     load,
     reset: () => load(null),
-    // null = not edited in this dialog -> the server keeps the stored values.
-    value: () => (edited ? current : null),
+    // null = not edited -> the server keeps the stored values.
+    value() {
+      if (!edited) return null;
+      readCards();
+      return { enabled: $('bleEnabled').checked, period_s: Number($('blePeriod').value), cards };
+    },
   };
 }

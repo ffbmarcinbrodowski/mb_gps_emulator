@@ -1,8 +1,8 @@
-// Scenario of a device (see core/scenarios.py): a one-line summary in the device dialog,
-// edited in its own "Scenario" modal so the device dialog keeps its size.
+// Scenario of a device (see core/scenarios.py), edited in the "Scenario" tab of the device dialog.
+// The server validates and normalizes it when the device is saved; the preview shows errors right away.
 
 import { api } from './api.js';
-import { esc, scenarioText } from './ui.js';
+import { esc } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -11,10 +11,7 @@ const DEFAULTS = {
   round_trip: true, dwell_min: 5, jitter_min: 5, days: [0, 1, 2, 3, 4],
 };
 
-export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = () => 0 }) {
-  const modal = new bootstrap.Modal($('scenarioModal'));
-  let current = null;   // scenario saved with the device (null = manual)
-
+export function initScenarioForm({ durationS, deviceId, stopsS = () => 0 }) {
   // Day toggle buttons (Bootstrap "btn-check")
   $('scDays').innerHTML = DAYS.map((d, i) => `
     <input type="checkbox" class="btn-check" id="scDay${i}" autocomplete="off">
@@ -29,45 +26,8 @@ export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = ()
   for (const el of $('scFields').querySelectorAll('input')) {
     el.addEventListener('change', schedulePreview);
   }
-
-  // ---- Summary in the device dialog -----------------------------------------
-
-  function showSummary() {
-    $('scSummary').textContent = current ? scenarioText(current) : 'Manual – drive once';
-  }
-
-  function load(scenario) {
-    current = scenario || null;
-    showSummary();
-  }
-
-  // ---- Scenario modal ----------------------------------------------------------
-  // Bootstrap can't show two modals at once: the device dialog hides while this one is open
-  // and comes back (with its form and map untouched) when this one closes.
-
-  $('btnScenario').addEventListener('click', () => {
-    fillFields(current);
-    $('deviceModal').addEventListener('hidden.bs.modal', () => modal.show(), { once: true });
-    deviceModal.hide();
-  });
-  $('scenarioModal').addEventListener('hidden.bs.modal', () => deviceModal.show());
-  $('btnScenarioCancel').addEventListener('click', () => modal.hide());
-
-  $('btnScenarioApply').addEventListener('click', async () => {
-    let scenario = readFields();
-    if (scenario) {
-      try {
-        // The server validates and normalizes it (e.g. "7:30,16:30" -> ["07:30", "16:30"]).
-        scenario = (await api.scenarios.preview(scenario, durationS(), deviceId(), stopsS())).scenario;
-      } catch (err) {
-        $('scPreview').innerHTML = `<div class="text-danger">${esc(err.message)}</div>`;
-        return;
-      }
-    }
-    current = scenario;
-    showSummary();
-    modal.hide();
-  });
+  // The route (and so the trip duration) may have changed meanwhile.
+  $('tabScenario').addEventListener('shown.bs.tab', preview);
 
   function showFields() {
     const type = $('scType').value;
@@ -75,9 +35,10 @@ export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = ()
     for (const el of $('scFields').querySelectorAll('.sc-times, .sc-interval, .sc-loop')) {
       el.classList.toggle('d-none', !type || !el.classList.contains(`sc-${type}`));
     }
+    $('tabStateScenario').classList.toggle('d-none', !type);
   }
 
-  function fillFields(scenario) {
+  function load(scenario) {
     const s = { ...DEFAULTS, ...(scenario || {}) };
     $('scType').value = scenario ? scenario.type : '';
     $('scTimes').value = Array.isArray(s.times) ? s.times.join(', ') : s.times;
@@ -88,12 +49,12 @@ export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = ()
     $('scDwell').value = s.dwell_min;
     $('scJitter').value = s.jitter_min;
     DAYS.forEach((_, i) => { $(`scDay${i}`).checked = s.days.includes(i); });
+    $('scPreview').innerHTML = '';
     showFields();
-    preview();
   }
 
   // The scenario as sent to the API (null = manual).
-  function readFields() {
+  function value() {
     const type = $('scType').value;
     if (!type) return null;
     const scenario = {
@@ -116,7 +77,7 @@ export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = ()
 
   // Upcoming departures + warnings, calculated by the server (same code as the emulator).
   async function preview() {
-    const scenario = readFields();
+    const scenario = value();
     const el = $('scPreview');
     if (!scenario) {
       el.innerHTML = '';
@@ -133,5 +94,5 @@ export function initScenarioForm({ deviceModal, durationS, deviceId, stopsS = ()
     }
   }
 
-  return { load, value: () => current, reset: () => load(null) };
+  return { load, value, reset: () => load(null) };
 }

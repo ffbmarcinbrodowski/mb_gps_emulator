@@ -72,11 +72,29 @@ body {
 /* ---- Maps ---- */
 .map { width: 100%; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .main-map { height: calc(100vh - 8rem); min-height: 320px; margin-top: .6rem; }
-.form-map { height: 60vh; min-height: 300px; }
+.form-map { height: 45vh; min-height: 260px; }
 
 @media (max-width: 991.98px) {
   .main-map { height: 50vh; }
-  .form-map { height: 45vh; }
+}
+
+/* ---- Device dialog: tabs next to the map, the whole dialog fits on one screen ---- */
+.device-tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }   /* narrow phones: swipe the tabs */
+.device-tabs .nav-link { padding: .4rem .65rem; color: #666; white-space: nowrap; }
+.device-tabs .nav-link.active { color: var(--brand); font-weight: 600; }
+@media (max-width: 575.98px) {
+  .device-tabs .bi { display: none; }       /* phones: all five tabs fit without icons */
+  .device-tabs .nav-link { padding: .4rem .5rem; }
+}
+.device-panes { padding-top: .75rem; }
+/* small green dot on a tab whose feature is on (scenario, OBD, BLE) */
+.tab-state { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%;
+  background: var(--start); vertical-align: middle; margin-left: .15rem; }
+@media (min-width: 992px) {
+  /* height of the tab content = viewport minus dialog margins, header, tabs, footer */
+  #deviceModal .modal-body { --pane-h: clamp(280px, calc(100vh - 17rem), 640px); }
+  .device-panes { height: var(--pane-h); overflow-y: auto; overflow-x: hidden; padding-right: .35rem; }
+  .form-map { height: calc(var(--pane-h) + 2.6rem); min-height: 0; }   /* + the tab row */
 }
 
 /* ---- Device form (label left, input right, like the mockup) ---- */

@@ -32,14 +32,17 @@ export function initDeviceForm({ onSaved }) {
     savedRoute: null,   // the saved route (edit), summarized until a new route is generated
     saved: null,        // the device as saved (edit): server and Traccar link
   };
+  // Scenario, OBD and BLE cards are edited in their tabs of this dialog.
   const scenario = initScenarioForm({
-    deviceModal: modal,
     durationS: () => state.preview?.duration_s ?? state.savedDurationS,
     deviceId: () => state.editingId,
     stopsS: () => stopsMinutes() * 60,
   });
-  const obd = initObdForm({ deviceModal: modal });
-  const ble = initBleForm({ deviceModal: modal });
+  const obd = initObdForm();
+  // Beacon cards need Codec 8 Extended - the codec field of the OBD tab follows.
+  const ble = initBleForm({ onEnabledChange: (on) => obd.requireExtended(on) });
+
+  const showTab = (name) => bootstrap.Tab.getOrCreateInstance($(`tab${name}`)).show();
 
   // Leaflet needs a visible container -> create/resize the map once the modal is shown.
   modalEl.addEventListener('shown.bs.modal', () => {
@@ -54,6 +57,7 @@ export function initDeviceForm({ onSaved }) {
   // ---- Map interaction ----------------------------------------------------
 
   function onMapClick(e) {
+    showTab('Route');        // the start, stops and end are listed there
     const point = [e.latlng.lat, e.latlng.lng];
     if (!state.start) {
       state.start = point;
@@ -329,6 +333,7 @@ export function initDeviceForm({ onSaved }) {
     obd.reset();
     ble.reset();
     showError(null);
+    showTab('Device');
   }
 
   async function openNew() {
@@ -387,7 +392,10 @@ export function initDeviceForm({ onSaved }) {
 
   async function save(keepOpen) {
     showError(null);
-    if (!state.start || !state.end) return showError('Please select start and end point on the map.');
+    if (!state.start || !state.end) {
+      showTab('Route');
+      return showError('Please select start and end point on the map.');
+    }
 
     const payload = {
       name: $('fName').value.trim(),
