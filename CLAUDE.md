@@ -4,21 +4,19 @@ Emulator nadajników GPS Teltonika: wirtualne urządzenia jeżdżą realistyczni
 dane AVL Codec 8 po TCP do Traccara. Wspólny rdzeń `core/`, interfejsy: `web/` (Flask, Docker) i `desktop/` (PySide6).
 Dokumentacja dla użytkowników: `README.md`.
 
-## Zanim zaczniesz – folder `referenz/` (tylko lokalnie)
+## Zanim zaczniesz – notatki lokalne (poza Gitem)
 
-`referenz/` to lokalne notatki projektu (po polsku), celowo **poza Gitem** (`.gitignore`) – w publicznym repo
-i w świeżym klonie go nie ma. Jeśli folder nie istnieje, pomiń ten punkt i pracuj na kodzie, README i tym pliku.
-Nigdy nie dodawaj go do repozytorium. Jeśli istnieje, czytaj w tej kolejności:
+Notatki po polsku, celowo **poza Gitem** (`.gitignore`) – w publicznym repo i w świeżym klonie ich nie ma.
+Jeśli nie istnieją, pomiń ten punkt i pracuj na kodzie, README i tym pliku. Nigdy nie dodawaj ich do repozytorium.
 
-1. **`referenz/STAN.md`** – co jest zrobione, decyzje i ich powody, otwarte tematy, środowisko, pliki poza Gitem.
-   Przeczytaj na początku każdej nowej sesji.
-2. **`referenz/WZORCE.md`** – katalog rozwiązań (A–H) z odwołaniami do kodu i **pułapkami, które już raz wystąpiły**
-   (tabela G). Przeczytaj odpowiedni punkt, zanim zmienisz dany obszar.
-3. `referenz/CLAUDE.md` – zasady pracy z folderem (także jako wzorca dla innych projektów).
-4. `referenz/LIESMICH.md` – opis folderu dla użytkownika.
+1. **`STAN.md`** (w katalogu projektu) – co jest zrobione, decyzje i ich powody, otwarte tematy, środowisko,
+   pliki poza Gitem. Przeczytaj na początku każdej nowej sesji.
+2. **`D:/dev/mb_referenz/gps_emulator/WZORCE.md`** (centralna referencja) – katalog rozwiązań (A–H) z odwołaniami do kodu i
+   **pułapkami, które już raz wystąpiły** (tabela G). Przeczytaj odpowiedni punkt, zanim zmienisz dany obszar.
+3. `D:/dev/mb_referenz/gps_emulator/CLAUDE.md` – zasady wzorca (także dla innych projektów).
 
-`referenz/kod/` to tylko **migawka** kodu – pracuj zawsze na aktualnych plikach w katalogu projektu.
-Po większych zmianach zaproponuj odświeżenie `STAN.md`, `WZORCE.md` i `kod/`.
+`D:/dev/mb_referenz/gps_emulator/kod/` to tylko **migawka** kodu – pracuj zawsze na aktualnych plikach w katalogu projektu.
+Po większych zmianach zaproponuj odświeżenie `STAN.md` oraz `WZORCE.md` i `kod/` w centrali.
 
 ## Polecenia
 
@@ -44,5 +42,5 @@ migracje testuj na kopii zrobionej przez SQLite `backup()`.
 - Zmiany weryfikuj naprawdę (testy, fake server, zrzuty Playwright, Qt offscreen) i mów wprost, czego nie sprawdziłeś.
 - **Git: commit/push tylko na prośbę.** Przed commitem `git status`, pliki dodawane **jawnie** (nie `git add -A`),
   skan pod kątem klucza GraphHoppera. Nigdy do Gita: `.env`, `graphhopper_api.txt`, `elevenlabs_api.txt`,
-  `Traccar_login.txt`, `emulator.db`, `backup/`, `presentation/`, `referenz/`. Repozytorium jest **publiczne**.
+  `Traccar_login.txt`, `emulator.db`, `backup/`, `presentation/`, `STAN.md`. Repozytorium jest **publiczne**.
 - Prezentacja (`presentation/`) jest tylko lokalna – nie publikować w żadnej formie.
