@@ -1,6 +1,6 @@
 """
-"New device" / "Edit device" dialog: tabs on the left (Device, Route, Scenario, OBD, BLE), route picker
-map on the right (same workflow as the web UI: click start, click end, drag to adjust).
+"New device" / "Edit device" dialog: tabs on the left (Device, Route, Scenario, Random, OBD, BLE), route
+picker map on the right (same workflow as the web UI: click start, click end, drag to adjust).
 """
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -13,14 +13,15 @@ from core import database, models, services
 from .ble_dialog import BleWidget
 from .map_view import MapView
 from .obd_dialog import ObdWidget
+from .random_widget import RandomWidget
 from .scenario_widget import ScenarioWidget
 from .tasks import error_text, run_async
 
 HINT = ("Click the map to set the start, then the end. Every further click adds a new end - "
         "the previous end becomes a stop.")
 DEFAULT_DWELL_MIN = 5   # waiting time of a new stop
-TAB_DEVICE, TAB_ROUTE, TAB_SCENARIO, TAB_OBD, TAB_BLE = range(5)
-TAB_NAMES = ["Device", "Route", "Scenario", "OBD", "BLE"]
+TAB_DEVICE, TAB_ROUTE, TAB_SCENARIO, TAB_RANDOM, TAB_OBD, TAB_BLE = range(6)
+TAB_NAMES = ["Device", "Route", "Scenario", "Random", "OBD", "BLE"]
 
 
 def parse_lat_lon(text):
@@ -173,6 +174,10 @@ class DeviceDialog(QDialog):
         scenario_box.addWidget(scenario_intro)
         scenario_box.addWidget(self.scenario_widget)
 
+        # --- Random events ---
+        self.random_widget = RandomWidget()
+        self.random_widget.enabled.toggled.connect(lambda _on: self._show_tab_states())
+
         # --- OBD and BLE ---
         self.obd_widget = ObdWidget()
         self.ble_widget = BleWidget()
@@ -183,7 +188,8 @@ class DeviceDialog(QDialog):
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        for name, content in zip(TAB_NAMES, (device_form, form, scenario_box, self.obd_widget, self.ble_widget)):
+        for name, content in zip(TAB_NAMES, (device_form, form, scenario_box, self.random_widget,
+                                             self.obd_widget, self.ble_widget)):
             self.tabs.addTab(self._tab_page(content), name)
         self.tabs.currentChanged.connect(self._tab_changed)
 
@@ -253,6 +259,7 @@ class DeviceDialog(QDialog):
     def _show_tab_states(self):
         """A dot on the tabs of settings that are switched on."""
         on = {TAB_SCENARIO: self.scenario_widget.value() is not None,
+              TAB_RANDOM: self.random_widget.enabled.isChecked(),
               TAB_OBD: self.obd_widget.is_on(), TAB_BLE: self.ble_widget.is_on()}
         for index, active in on.items():
             self.tabs.setTabText(index, TAB_NAMES[index] + (" ●" if active else ""))
@@ -260,6 +267,8 @@ class DeviceDialog(QDialog):
     def _tab_changed(self, index):
         if index == TAB_SCENARIO:
             self._update_scenario_preview()     # the route may have changed meanwhile
+        elif index == TAB_RANDOM:
+            self.random_widget.show_log(models.list_incidents(self.db, self.device_id) if self.device_id else [])
 
     @staticmethod
     def _section(title):
@@ -347,6 +356,7 @@ class DeviceDialog(QDialog):
         self.obd_widget.load(d["obd"], d["codec"])
         self.ble_widget.load(d["ble"])    # after OBD: may lock its codec to 8E
         self.scenario_widget.load(d["scenario"])
+        self.random_widget.load(d["random_events"])
         self._show_tab_states()
         if d["route"]:
             self.saved_duration_s = d["route"]["duration_s"]
@@ -527,6 +537,7 @@ class DeviceDialog(QDialog):
             self.scenario_widget.show_preview(services.scenario_preview({
                 "scenario": self.scenario_widget.value(),
                 "duration_s": (self.preview or {}).get("duration_s") or self.saved_duration_s,
+                "random_events": self.random_widget.value(), "realistic": self.realistic.isChecked(),
                 "device_id": self.device_id, "stops_s": self._stops_minutes() * 60}))
         except services.ServiceError as err:
             self.scenario_widget.show_preview(error=err.message)
@@ -558,6 +569,7 @@ class DeviceDialog(QDialog):
             "speed_kmh": self.speed.value(),
             "realistic": self.realistic.isChecked(),
             "scenario": self.scenario_widget.value(),
+            "random_events": self.random_widget.value(),
             "server_id": self.server.currentData(),
             "start": self.start,
             "end": self.end,
@@ -609,6 +621,7 @@ class DeviceDialog(QDialog):
             self.obd_widget.load(None, "8")
             self.ble_widget.load(None)
             self.scenario_widget.load(None)
+            self.random_widget.load(None)
             self._show_tab_states()
             self._reset_points()
             self.tabs.setCurrentIndex(TAB_DEVICE)

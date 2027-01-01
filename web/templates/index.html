@@ -64,7 +64,7 @@
 
 <!-- ===== Add / edit device modal ===== -->
 <!-- The form is split into tabs next to the map, so the dialog fits on one screen.
-     Scenario, OBD and BLE cards are edited right here (no dialogs on top of the dialog). -->
+     Scenario, random events, OBD and BLE cards are edited right here (no dialogs on top of the dialog). -->
 <div class="modal fade" id="deviceModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-centered modal-fullscreen-lg-down">
     <div class="modal-content">
@@ -87,6 +87,10 @@
               <li class="nav-item" role="presentation">
                 <button class="nav-link" id="tabScenario" data-bs-toggle="tab" data-bs-target="#paneScenario"
                         type="button" role="tab"><i class="bi bi-calendar-week"></i> Scenario <span class="tab-state d-none" id="tabStateScenario" title="On"></span></button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tabRandom" data-bs-toggle="tab" data-bs-target="#paneRandom"
+                        type="button" role="tab"><i class="bi bi-dice-5"></i> Random <span class="tab-state d-none" id="tabStateRandom" title="On"></span></button>
               </li>
               <li class="nav-item" role="presentation">
                 <button class="nav-link" id="tabObd" data-bs-toggle="tab" data-bs-target="#paneObd"
@@ -240,6 +244,44 @@
                   </div>
                   <div class="small ms-1" id="scPreview"></div>
                 </div>
+              </div>
+
+              <!-- Random events: sick days, jams, accidents -->
+              <div class="tab-pane fade" id="paneRandom" role="tabpanel">
+                <p class="small text-secondary mb-2">
+                  Now and then something gets in the way of the scenario. Needs realistic driving.
+                </p>
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" role="switch" id="rndEnabled">
+                  <label class="form-check-label" for="rndEnabled">Random events</label>
+                </div>
+                <div id="rndFields">
+                  <div class="form-check ms-1 mb-1">
+                    <input class="form-check-input" type="checkbox" id="rndSickness">
+                    <label class="form-check-label" for="rndSickness">Driver sick
+                      <span class="d-block form-text mt-0">Stays parked for 1–5 days (only with a scenario).</span></label>
+                  </div>
+                  <div class="form-check ms-1 mb-1">
+                    <input class="form-check-input" type="checkbox" id="rndJam">
+                    <label class="form-check-label" for="rndJam">Traffic jam
+                      <span class="d-block form-text mt-0">Stop-and-go for 0.5–3 km, mostly Mo–Fr 7–9 and 16–18 h.</span></label>
+                  </div>
+                  <div class="form-check ms-1 mb-2">
+                    <input class="form-check-input" type="checkbox" id="rndAccident">
+                    <label class="form-check-label" for="rndAccident">Accident
+                      <span class="d-block form-text mt-0">Harsh braking, crash event, 30–90 min standing, then it drives on.</span></label>
+                  </div>
+                  <div class="form-row-label">
+                    <label for="rndFrequency">How often</label>
+                    <select class="form-select form-select-sm" id="rndFrequency">
+                      <option value="rare">Rare</option>
+                      <option value="normal">Normal</option>
+                      <option value="often">Often (for tests)</option>
+                    </select>
+                  </div>
+                  <div class="form-text mt-0 mb-2 ms-1" id="rndRates"></div>
+                </div>
+                <div id="rndLog" class="small"></div>
               </div>
 
               <!-- OBD-II values of an FMB003 -->

@@ -20,6 +20,9 @@ record) and the device becomes "finished" / the route "completed".
 With a scenario (core/scenarios.py) the device is "armed" instead: it parks at
 one end of the route (ignition off, a record every few minutes), drives at the
 planned times, parks at the other end, and so on until it is stopped.
+
+Random events (core/incidents.py) can disturb both: sick days without departures,
+traffic jams and accidents on the way.
 """
 import json
 import queue
@@ -29,7 +32,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, database, geo, models, scenarios
+from . import config, database, geo, incidents, models, scenarios
 from .events import EVENTS
 from .ble import BleUnit
 from .history import HistoryJob
@@ -98,6 +101,14 @@ class DeviceWorker(threading.Thread):
         # BLE driver cards (beacons IO 385, iButton IO 78) - see core/ble.py
         self.ble = BleUnit.from_device(device, self.device_id, self.rng) if device["ble_enabled"] else None
         self.tz = ZoneInfo(config.TIMEZONE)
+        # Random events: sick days, jams, accidents - see core/incidents.py
+        scenario = json.loads(device["scenario"]) if device["scenario"] else None
+        self.random_events = incidents.settings(device)
+        self.is_sick = incidents.sick_days(self.random_events, self.device_id) if scenario else None
+        self.per_year = incidents.drives_per_year(scenario, models.leg_duration(route))
+        self.incident_ids = {}        # type -> row of the jam / accident that is not over yet
+        self.delayed = False          # a jam or an accident happened since the last departure
+        self.sick_checked = None      # the day the sickness log was last checked
         # Beacons (variable-length IO 385) need Codec 8 Extended, like OBD.
         codec = CODEC_8_EXT if device["codec"] == "8E" or self.ble else CODEC_8
 
@@ -106,7 +117,6 @@ class DeviceWorker(threading.Thread):
         self._set_route("running")
         print(f"[emulator] {device['name']} started -> {server['host']}:{server['port']}")
 
-        scenario = json.loads(device["scenario"]) if device["scenario"] else None
         if scenario:
             self._run_scenario(scenario)
         else:
@@ -118,7 +128,7 @@ class DeviceWorker(threading.Thread):
         points, _profile, _stops = self._leg("forward")
         total = geo.cumulative_distances(points)[-1]
         progress = self.device["progress_m"] if self.device["direction"] == "forward" else 0.0
-        if self._drive("forward", progress if progress < total else 0.0):
+        if self._drive("forward", datetime.now(self.tz), progress if progress < total else 0.0):
             self._update(status="finished", activity=None)
             self._set_route("completed")
             print(f"[emulator] {self.device['name']} finished")
@@ -138,31 +148,36 @@ class DeviceWorker(threading.Thread):
 
         # Armed now: stand where the plan says the vehicle should be (or leave at once).
         leg_s = models.leg_duration(self.route)
-        location, drive_now = scenarios.initial_position(cfg, datetime.now(tz), leg_s, seed)
+        location, drive_now = scenarios.initial_position(cfg, datetime.now(tz), leg_s, seed, self.is_sick)
         if cfg["type"] == "loop":
             # A loop has no fixed plan - continue from the end of the route the vehicle is at.
             location = self._nearest_end()
 
+        departure = datetime.now(tz) if drive_now else None
         while True:
-            if not drive_now:
-                departure = scenarios.next_departure(cfg, datetime.now(tz), seed)
+            if departure is None:
+                departure = scenarios.next_departure(cfg, datetime.now(tz), seed, self.is_sick)
                 if not self._park(location, departure, tz):
                     break
-            drive_now = False
 
-            if not self._drive("forward" if location == "A" else "return"):
+            left = datetime.now(tz)
+            self.delayed = False
+            if not self._drive("forward" if location == "A" else "return", departure):
                 break
             location = other[location]
 
             dwell = timedelta(minutes=cfg.get("dwell_min", 0))
             if cfg["type"] == "interval" and cfg.get("round_trip") and location == "B":
                 # Round trip: wait at B, then drive back home.
-                if not self._park(location, datetime.now(tz) + dwell, tz) or not self._drive("return"):
+                if not self._park(location, datetime.now(tz) + dwell, tz) or not self._drive("return", departure):
                     break
                 location = "A"
             elif cfg["type"] == "loop":
                 if not self._park(location, datetime.now(tz) + dwell, tz):
                     break
+
+            # Late because of a jam or an accident: a missed departure follows right away.
+            departure = scenarios.catch_up(cfg, left, datetime.now(tz), seed, self.is_sick) if self.delayed else None
 
         self._update(status="stopped", activity=None, next_trip_at=None)
         print(f"[emulator] {self.device['name']} stopped")
@@ -181,10 +196,16 @@ class DeviceWorker(threading.Thread):
         """Points, road profile and stops of A -> B ("forward") or B -> A ("return")."""
         return models.route_leg(self.route, direction)
 
-    def _drive(self, direction, start_m=0.0):
-        """Drive one leg. Returns True at the destination, False if the device was stopped."""
+    def _drive(self, direction, departure, start_m=0.0):
+        """Drive one leg (planned for `departure`). Returns True at the destination, False if the device was stopped."""
         points, profile, stops = self._leg(direction)
         self.trip = Trip(points, profile, self.device["speed_kmh"], self.realistic, start_m, self.rng, stops)
+        plan = incidents.plan_drive(self.random_events, self.device_id, f"{departure.isoformat()}|{direction}",
+                                    datetime.now(self.tz), self.trip.total, self.per_year)
+        if plan["jam"]:
+            self.trip.plan_jam(*plan["jam"])
+        if plan["accident"]:
+            self.trip.plan_accident(*plan["accident"])
         self.trip_start_odometer = self.odometer
         self.fix = self.gps.fix(self.trip.state())
         self._update(direction=direction, activity="driving", next_trip_at=None, progress_m=start_m)
@@ -223,12 +244,41 @@ class DeviceWorker(threading.Thread):
             if self.ble:
                 self.ble.step(vehicle["ignition"], datetime.now(self.tz))
             self.fix = self.gps.fix(vehicle)
+            self._handle_incidents()
             self._maybe_record(now)
             if done():
                 return True
             self._sleep(TICK_S - (time.monotonic() - now))
             if self.stop_event.is_set():
                 return False
+
+    # --- Random events ---------------------------------------------------------
+
+    def _handle_incidents(self):
+        """Records and log entries for what just happened on the way (Trip.take_notices), sick days."""
+        for notice in self.trip.take_notices():
+            if notice == "harsh_braking":
+                self._record(event=EVENTS["harsh_braking"])
+            elif notice in ("jam", "accident"):
+                self.delayed = True
+                self.incident_ids[notice] = models.add_incident(
+                    self.db, self.device_id, notice, datetime.now(timezone.utc), None,
+                    models.incident_detail(notice, self.trip))
+                if notice == "accident":
+                    self._record(event=EVENTS["crash"])
+                else:
+                    self._update(last_event=incidents.LABELS["jam"], last_event_at=_utc_now())
+            else:
+                models.end_incident(self.db, self.incident_ids.pop(notice.removesuffix("_end")))
+                if notice == "accident_end":
+                    self.trip_start_odometer = self.odometer    # the ignition was off: a new trip
+
+        today = datetime.now(self.tz).date()
+        if self.is_sick and today != self.sick_checked:
+            self.sick_checked = today
+            period = incidents.sickness_at(self.is_sick, today)
+            if period:
+                models.add_sickness(self.db, self.device_id, *period, self.tz)
 
     # --- Records -------------------------------------------------------------
 
@@ -309,6 +359,15 @@ class DeviceWorker(threading.Thread):
                 return
             event = EVENTS[event_type]
 
+            if event.get("trip_action"):
+                # A jam / accident right here (the accident as soon as the vehicle is fast enough).
+                if event_type == "jam":
+                    done = self.trip.plan_jam(self.trip.s + 50, self.rng.uniform(*incidents.JAM_LENGTH_M))
+                else:
+                    done = self.trip.plan_accident(self.trip.s, self.rng.uniform(*incidents.ACCIDENT_WAIT_S))
+                if not done:
+                    self._update(last_event=f"{event['label']}: not possible here", last_event_at=_utc_now())
+                continue
             if event_type == "overspeed":
                 # Speed up first; the record follows when the vehicle is really that fast.
                 self.trip.overspeed(event["overspeed_kmh"], event["overspeed_s"])

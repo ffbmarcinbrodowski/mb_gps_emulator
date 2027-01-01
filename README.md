@@ -25,6 +25,8 @@ It comes with two interfaces on top of the same core:
 - **Scenarios:** let devices drive on a schedule, day after day, e.g. twice a day to work and back,
   every hour there and back, or back and forth all day. Between trips they stand parked with the
   ignition off.
+- **Random events:** now and then a driver is sick, gets into a traffic jam or has an accident. A log
+  shows what really happened, to compare with your analysis.
 - **History:** generate weeks or months of past data from a scenario in seconds. The records have
   realistic past timestamps and are sent like a tracker emptying its buffer, so you get a dataset
   for analytics right away.
@@ -195,6 +197,30 @@ and drives at the planned times until you click **Stop**.
 - **Skipped departures:** a departure is skipped if the vehicle is still driving at that time.
   The preview warns when trips are longer than the gaps between departures.
 
+## Random events
+
+On the **Random** tab of the device dialog, a device can get some bad luck. The scenario still says
+when it drives; the events get in the way:
+
+| Event | What happens | Rare | Normal | Often (tests) |
+|---|---|---|---|---|
+| **Driver sick** | no departures for 1–5 days, the vehicle stays parked (only with a scenario) | 1 × / year | 2.5 × / year | 12 × / year |
+| **Traffic jam** | stop-and-go (5–20 km/h) on 0.5–3 km of the route | 5 % / 1 % of the drives | 15 % / 3 % | 45 % / 9 % |
+| **Accident** | harsh braking and crash event, ignition off, 30–90 min standing, then it drives on | 0.3 × / year | 1 × / year | 12 × / year |
+
+- **Jams:** the first number is for drives that start in the rush hour (Mon–Fri 7–9 and 16–18 h), the
+  second for all others. On short routes a jam covers at most 40 % of the route.
+- The rates are plausible assumptions, not statistics (`FREQUENCIES` in `core/incidents.py`).
+- **Late drives:** if a jam or an accident makes the vehicle miss a departure, it leaves right after it
+  arrives. Older missed departures are lost, and so is a missed pair (there and back).
+- **Same rules live and in History.** The events are calculated from the device and the departure, so a
+  sick driver is still sick after a restart, and the scenario preview shows the coming sick days. After a
+  restart in the middle of a jam or an accident, the vehicle stands where the plan says it should be.
+- **Log:** the tab lists what happened (also `GET /api/devices/<id>/incidents`).
+- **On demand:** *Traffic jam* and *Accident* in **Event ▾** work for any vehicle on its way.
+  *Crash* still stops the device for good.
+- Random events need **Realistic driving**.
+
 ## History
 
 Analytics projects need weeks or months of data. **History** (map header in the web app, toolbar
@@ -248,6 +274,8 @@ With the Traccar API access of a server set up (**Servers**, see above), step 1 
 | Event | Teltonika IO = value | Traccar alarm |
 |---|---|---|
 | Crash \* | 247 = 1 | `accident` (the vehicle stops afterwards) |
+| Accident, drives on \* | 253 = 2, then 247 = 1 | `hardBraking`, `accident` |
+| Traffic jam | – | none (the vehicle really drives stop-and-go) |
 | Towing \* | 246 = 1 | `tow` |
 | GSM jamming \* | 249 = 1 | `jamming` |
 | Power cut \* | 252 = 1 | `powerCut` |
@@ -352,7 +380,7 @@ python -m desktop
 - **Internet:** the map (OpenStreetMap tiles, Leaflet) and route generation need an internet connection.
 
 **Add / edit a device:** click the map for the start and end point. The route is generated in the background
-and the markers can be dragged. The dialog has the same tabs as the web UI (Device, Route, Scenario, OBD, BLE).
+and the markers can be dragged. The dialog has the same tabs as the web UI (Device, Route, Scenario, Random, OBD, BLE).
 
 ## Running the web app without Docker
 
@@ -445,6 +473,7 @@ and an extra section of variable-length values (VIN, fault codes, beacons).
 | POST | `/api/devices/<id>/traccar` | Create the device in Traccar through the server's API (or link the existing one) |
 | GET, POST | `/api/devices` | List (optional `?q=text`: search in name, IMEI, VIN, server, BLE card names) / create a device (route: `start`, `end`, optional `stops: [{point: [lat, lon], dwell_min: 5}, ...]`, `return_stops` in the same format for B → A of a scenario) |
 | GET, PUT, DELETE | `/api/devices/<id>` | Read (incl. route points) / update / delete (PUT without `return_stops` keeps the stored ones, `[]` removes them) |
+| GET | `/api/devices/<id>/incidents` | Log of the random events: `[{type, started_at, ended_at, detail, source, ...}]` (UTC), newest first. Settings: `random_events: {enabled, sickness, jam, accident, frequency: "rare"/"normal"/"often"}` when creating / updating a device |
 | POST | `/api/routes` | `{start: [lat, lon], end: [lat, lon], via: [[lat, lon], ...]}` → route preview through the stops |
 | GET | `/api/routes/<id>` | Saved route |
 | POST | `/api/emulator/start` | `{device_id: 1}` or `{all: true}` |
@@ -481,6 +510,7 @@ core/                 shared core, no UI code
   motion.py           realistic driving: speed profile, acceleration, curves, stops, GPS noise
   recorder.py         when a record is saved (Teltonika FMB data acquisition)
   scenarios.py        schedules: next departure, where the vehicle stands, preview
+  incidents.py        random events: sick days, traffic jams, accidents
   history.py          past data: scenario simulated in virtual time, sent in batches
   events.py           event catalog (crash, towing, …)
   imei.py             valid test IMEIs for new devices

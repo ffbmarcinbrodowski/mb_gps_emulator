@@ -4,10 +4,10 @@ Data access for the three tables: servers, devices, routes.
 Plain SQL + small functions that turn rows into JSON-friendly dicts.
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, scenarios
+from . import config, incidents, scenarios
 
 
 def local_time(utc_text):
@@ -294,6 +294,7 @@ def device_to_dict(db, row, include_points=False):
             "period_s": row["ble_period_s"],
             "cards": json.loads(row["ble_cards"] or "[]"),
         },
+        "random_events": {**incidents.DEFAULTS, **json.loads(row["random_events"] or "{}")},
         "route": route,
     }
 
@@ -339,6 +340,8 @@ def create_device(db, data):
         save_obd(db, cur.lastrowid, data["obd"])
     if data.get("ble"):
         save_ble(db, cur.lastrowid, data["ble"])
+    if data.get("random_events"):
+        save_random_events(db, cur.lastrowid, data["random_events"])
     return cur.lastrowid
 
 
@@ -357,6 +360,8 @@ def update_device(db, device_id, data):
         save_obd(db, device_id, data["obd"])
     if data.get("ble"):
         save_ble(db, device_id, data["ble"])
+    if data.get("random_events"):
+        save_random_events(db, device_id, data["random_events"])
 
 
 def save_obd(db, device_id, obd):
@@ -380,6 +385,11 @@ def save_ble(db, device_id, ble):
     )
 
 
+def save_random_events(db, device_id, settings):
+    """Random events of a device (validated by services.parse_random_events)."""
+    db.execute("UPDATE devices SET random_events = ? WHERE id = ?", (json.dumps(settings), device_id))
+
+
 def _scenario_json(data):
     return json.dumps(data["scenario"]) if data.get("scenario") else None
 
@@ -398,3 +408,66 @@ def set_armed(db, device_id, armed):
 def delete_device(db, device_id):
     db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
     db.commit()
+
+
+# --- Incidents (log of the random events, core/incidents.py) -----------------------
+
+def _utc(moment):
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if moment else None
+
+
+def incident_detail(kind, trip):
+    """Short description for the log, e.g. '1.8 km' (jam) or '45 min' (accident)."""
+    if kind == "jam":
+        return f"{(trip.jam[1] - trip.jam[0]) / 1000:.1f} km"
+    return f"{round(trip.accident[1] / 60)} min"
+
+
+def add_incident(db, device_id, kind, start, end=None, detail="", source="live"):
+    """Log an incident (aware datetimes). The same one is never logged twice. Returns its id."""
+    cur = db.execute(
+        "INSERT OR REPLACE INTO incidents (device_id, type, started_at, ended_at, detail, source)"
+        " VALUES (?, ?, ?, ?, ?, ?)", (device_id, kind, _utc(start), _utc(end), detail, source))
+    db.commit()
+    return cur.lastrowid
+
+
+def add_sickness(db, device_id, first_day, last_day, tz, source="live"):
+    days = (last_day - first_day).days + 1
+    add_incident(db, device_id, "sickness", datetime.combine(first_day, time(0), tzinfo=tz),
+                 datetime.combine(last_day + timedelta(days=1), time(0), tzinfo=tz),
+                 f"{days} day{'s' if days > 1 else ''}", source)
+
+
+def end_incident(db, incident_id):
+    db.execute("UPDATE incidents SET ended_at = datetime('now') WHERE id = ?", (incident_id,))
+    db.commit()
+
+
+def clear_history_incidents(db, device_id, start):
+    """History is generated again from `start`: forget what the last run logged for that period."""
+    db.execute("DELETE FROM incidents WHERE device_id = ? AND source = 'history' AND started_at >= ?",
+               (device_id, _utc(start)))
+    db.commit()
+
+
+def list_incidents(db, device_id, limit=100):
+    """The latest incidents of a device, newest first, with local times as text for the UI."""
+    tz = ZoneInfo(config.TIMEZONE)
+
+    def local(text):
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz)
+
+    result = []
+    for row in db.execute("SELECT * FROM incidents WHERE device_id = ? ORDER BY started_at DESC LIMIT ?",
+                          (device_id, limit)):
+        start, end = local(row["started_at"]), local(row["ended_at"]) if row["ended_at"] else None
+        if row["type"] == "sickness":
+            last = end - timedelta(days=1)
+            when = f"{start:%d.%m.%Y}" + (f" – {last:%d.%m.%Y}" if last.date() != start.date() else "")
+        else:
+            when = f"{start:%d.%m.%Y %H:%M}" + (f" – {end:%H:%M}" if end else "")
+        result.append({"type": row["type"], "label": incidents.LABELS[row["type"]], "when": when,
+                       "started_at": row["started_at"], "ended_at": row["ended_at"],
+                       "detail": row["detail"], "source": row["source"]})
+    return result

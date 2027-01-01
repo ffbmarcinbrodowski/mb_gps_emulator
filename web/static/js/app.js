@@ -5,7 +5,7 @@ import { initDeviceForm } from './deviceForm.js';
 import { initHistory } from './history.js';
 import { createMap, deviceIcon, endpointMarker, routeLine, stopMarker } from './map.js';
 import { initServers } from './servers.js';
-import { STATUS_BADGE, bleText, esc, fmtCoord, fmtKm, obdText, scenarioText, toast } from './ui.js';
+import { STATUS_BADGE, bleText, esc, fmtCoord, fmtKm, obdText, randomText, scenarioText, toast } from './ui.js';
 
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
@@ -100,6 +100,8 @@ function deviceCard(d) {
         <i class="bi bi-calendar-week"></i> ${esc(scenarioText(d.scenario))}
         ${d.activity === 'driving' ? ` · driving ${d.direction === 'return' ? 'B → A' : 'A → B'}` : ''}
         ${d.next_trip_at ? ` · next ${esc(d.next_trip_at)}` : ''}</div>` : ''}
+      ${d.random_events.enabled && d.realistic ? `<div class="meta text-secondary">
+        <i class="bi bi-dice-5"></i> Random: ${esc(randomText(d.random_events))}</div>` : ''}
       ${d.obd.enabled ? `<div class="meta text-success-emphasis">
         <i class="bi bi-speedometer2"></i> OBD ${esc(obdText(d.obd, d.codec).replace(/^On · /, ''))}
         ${d.obd.dtcs.length ? ` (${esc(d.obd.dtcs.join(', '))})` : ''}</div>` : ''}

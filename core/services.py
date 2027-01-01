@@ -6,10 +6,10 @@ Errors are raised as ServiceError(message, status) - the web app turns them into
 HTTP responses, the desktop app shows them in a message box.
 """
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import ble, config, events, graphhopper, history, models, obd, scenarios, traccar_api
+from . import ble, config, events, graphhopper, history, incidents, models, obd, scenarios, traccar_api
 from .imei import generate_imei
 
 
@@ -104,6 +104,8 @@ def parse_device(db, data):
         "obd": parse_obd(data.get("obd")),
         # BLE cards: None = not edited -> keep the stored ones.
         "ble": parse_ble(data.get("ble")),
+        # Sick days, jams, accidents: None = not sent -> keep the stored settings.
+        "random_events": parse_random_events(data.get("random_events")),
         "start": _point(data, "start"),
         "end": _point(data, "end"),
         "stops": parse_stops(data.get("stops")),
@@ -272,6 +274,21 @@ def parse_ble(value):
     return {"enabled": enabled, "period_s": period_s, "cards": parsed}
 
 
+def parse_random_events(value):
+    """Validate the random events settings (see core/incidents.py). None = not sent."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        raise ServiceError("Invalid random events settings")
+    cfg = {key: bool(value.get(key, default)) for key, default in incidents.DEFAULTS.items() if key != "frequency"}
+    cfg["frequency"] = value.get("frequency") or incidents.DEFAULTS["frequency"]
+    if cfg["frequency"] not in incidents.FREQUENCIES:
+        raise ServiceError("Unknown frequency of the random events")
+    if cfg["enabled"] and not any(cfg[kind] for kind in incidents.TYPES):
+        raise ServiceError("Random events: select at least one event")
+    return cfg
+
+
 def new_ble_card_id(card_type, cards=()):
     """A random card id for the "Generate" button (same Namespace / UUID as the other cards)."""
     try:
@@ -298,6 +315,12 @@ def check_event(db, device_id, event_type):
         device = models.get_device(db, device_id, include_points=False)
         if device is None or not device["obd"]["enabled"]:
             raise ServiceError("Enable OBD for this device first", 409)
+    if events.EVENTS[event_type].get("trip_action"):
+        device = models.get_device(db, device_id, include_points=False)
+        if device and not device["realistic"]:
+            raise ServiceError("This event needs realistic driving", 409)
+        if device and device["activity"] == "parked":
+            raise ServiceError("The vehicle is parked - this event needs a vehicle on its way", 409)
 
 
 def new_vin():
@@ -306,14 +329,25 @@ def new_vin():
 
 
 def scenario_preview(data):
-    """Upcoming departures of a scenario for the UI (data: {scenario, duration_s, stops_s})."""
+    """Upcoming departures of a scenario for the UI (data: {scenario, duration_s, stops_s,
+    random_events, realistic, device_id})."""
     cfg = parse_scenario(data.get("scenario"))
     if cfg is None:
         return {"timezone": config.TIMEZONE, "scenario": None, "trips": [], "warnings": []}
     now = datetime.now(ZoneInfo(config.TIMEZONE))
     # stops_s: waiting time at the stops of the route, part of every A -> B drive
     leg_s = scenarios.leg_seconds(float(data.get("duration_s") or 0), float(data.get("stops_s") or 0))
-    trips, warnings = scenarios.preview(cfg, now, leg_s, seed=data.get("device_id") or 0)
+    seed = data.get("device_id") or 0
+    random_events = parse_random_events(data.get("random_events"))
+    if not (random_events and random_events["enabled"] and data.get("realistic", True)):
+        random_events = None
+    is_sick = incidents.sick_days(random_events, seed)
+    trips, warnings = scenarios.preview(cfg, now, leg_s, seed=seed, is_off=is_sick)
+    if data.get("device_id"):        # a new device gets its own sick days when it is saved
+        last = max([t.date() for t, _legs in trips] + [now.date() + timedelta(days=7)])
+        for first_day, last_day in incidents.sicknesses(is_sick, now.date(), last):
+            until = f" – {last_day:%d.%m.}" if last_day != first_day else ""
+            warnings.append(f"Driver sick: {first_day:%d.%m.}{until} - no departures.")
     return {
         "timezone": config.TIMEZONE,
         "scenario": cfg,   # validated and normalized (e.g. times as a sorted list)

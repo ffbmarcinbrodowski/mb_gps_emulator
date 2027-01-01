@@ -112,6 +112,12 @@ def devices_get(device_id):
     return jsonify(device)
 
 
+@app.get("/api/devices/<int:device_id>/incidents")
+def devices_incidents(device_id):
+    """Log of the random events (sick days, jams, accidents), newest first."""
+    return jsonify(models.list_incidents(get_db(), device_id))
+
+
 @app.post("/api/devices")
 def devices_create():
     return jsonify(services.create_device(get_db(), request.get_json(force=True))), 201

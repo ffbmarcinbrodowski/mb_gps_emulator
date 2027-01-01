@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { createMap, endpointMarker, routeLine, stopMarker } from './map.js';
 import { initBleForm } from './bleForm.js';
 import { initObdForm } from './obdForm.js';
+import { initRandomForm } from './randomForm.js';
 import { initScenarioForm } from './scenarioForm.js';
 import { esc, fmtCoord, fmtDuration, fmtKm, parseLatLon, toast } from './ui.js';
 
@@ -32,11 +33,14 @@ export function initDeviceForm({ onSaved }) {
     savedRoute: null,   // the saved route (edit), summarized until a new route is generated
     saved: null,        // the device as saved (edit): server and Traccar link
   };
-  // Scenario, OBD and BLE cards are edited in their tabs of this dialog.
+  // Scenario, random events, OBD and BLE cards are edited in their tabs of this dialog.
+  const random = initRandomForm({ deviceId: () => state.editingId });
   const scenario = initScenarioForm({
     durationS: () => state.preview?.duration_s ?? state.savedDurationS,
     deviceId: () => state.editingId,
     stopsS: () => stopsMinutes() * 60,
+    randomEvents: () => random.value(),       // no departures on sick days
+    realistic: () => $('fRealistic').checked,
   });
   const obd = initObdForm();
   // Beacon cards need Codec 8 Extended - the codec field of the OBD tab follows.
@@ -330,6 +334,7 @@ export function initDeviceForm({ onSaved }) {
     renderStops();
     setRouteInfo(HINT);
     scenario.reset();
+    random.reset();
     obd.reset();
     ble.reset();
     showError(null);
@@ -374,6 +379,7 @@ export function initDeviceForm({ onSaved }) {
       showRouteSummary();
     }
     scenario.load(device.scenario);
+    random.load(device.random_events);
     obd.load(device.obd, device.codec);
     ble.load(device.ble);
     // The map may only be created on 'shown', so draw the saved route after that.
@@ -404,6 +410,7 @@ export function initDeviceForm({ onSaved }) {
       speed_kmh: Number($('fSpeed').value),
       realistic: $('fRealistic').checked,
       scenario: scenario.value(),
+      random_events: random.value(),
       server_id: Number($('fServer').value) || null,
       start: state.start,
       end: state.end,

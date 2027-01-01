@@ -23,6 +23,7 @@ export const api = {
     create: (data) => request('POST', '/api/devices', data),
     update: (id, data) => request('PUT', `/api/devices/${id}`, data),
     remove: (id) => request('DELETE', `/api/devices/${id}`),
+    incidents: (id) => request('GET', `/api/devices/${id}/incidents`),
     addToTraccar: (id) => request('POST', `/api/devices/${id}/traccar`),
   },
   servers: {
@@ -45,8 +46,10 @@ export const api = {
     newId: (type, cards) => request('POST', '/api/ble/new-id', { type, cards }),
   },
   scenarios: {
-    preview: (scenario, durationS, deviceId, stopsS = 0) => request('POST', '/api/scenarios/preview',
-      { scenario, duration_s: durationS, device_id: deviceId, stops_s: stopsS }),
+    preview: (scenario, durationS, deviceId, stopsS = 0, randomEvents = null, realistic = true) => request('POST', '/api/scenarios/preview',
+      {
+        scenario, duration_s: durationS, device_id: deviceId, stops_s: stopsS, random_events: randomEvents, realistic,
+      }),
   },
   routes: {
     generate: (start, end, via = []) => request('POST', '/api/routes', { start, end, via }),

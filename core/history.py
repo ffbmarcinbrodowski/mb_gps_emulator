@@ -19,8 +19,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, database, models, scenarios
+from . import config, database, incidents, models, scenarios
 from .ble import BleUnit
+from .events import EVENTS
 from .motion import GpsReceiver, Parked, Trip
 from .obd import ObdUnit
 from .recorder import RecordBuilder, RecordPolicy, merge_io
@@ -56,6 +57,12 @@ class HistorySimulator:
         self.t = 0.0              # virtual time (Unix seconds)
         self.fix = None
         self.start_ts = self.end_ts = 0.0
+        # Random events, decided like in live emulation (core/incidents.py).
+        self.random_events = incidents.settings(device)
+        self.is_sick = incidents.sick_days(self.random_events, seed)
+        self.per_year = incidents.drives_per_year(cfg, self.leg_s)
+        self.incidents = []       # what happened: {"type", "start", "end" (Unix seconds), "detail"}
+        self.delayed = False      # a jam or an accident happened since the last departure
 
     @property
     def progress(self):
@@ -70,31 +77,44 @@ class HistorySimulator:
         self.t = self.obd_t = self.start_ts
         other = {"A": "B", "B": "A"}
         leg_s = self.leg_s
-        location, drive_now = scenarios.initial_position(self.cfg, start, leg_s, self.seed)
+        location, drive_now = scenarios.initial_position(self.cfg, start, leg_s, self.seed, self.is_sick)
 
+        departure = start if drive_now else None
         while self.t < self.end_ts and not cancelled():
-            if not drive_now:
-                departure = scenarios.next_departure(self.cfg, datetime.fromtimestamp(self.t, tz), self.seed)
+            if departure is None:
+                departure = scenarios.next_departure(self.cfg, datetime.fromtimestamp(self.t, tz), self.seed,
+                                                     self.is_sick)
                 until = self.end_ts if departure is None else min(departure.timestamp(), self.end_ts)
                 yield from self._park(location, until)
                 if until >= self.end_ts:
                     break
-            drive_now = False
 
-            yield from self._drive("forward" if location == "A" else "return")
+            left = datetime.fromtimestamp(self.t, tz)
+            self.delayed = False
+            yield from self._drive("forward" if location == "A" else "return", departure)
             location = other[location]
 
             dwell = self.cfg.get("dwell_min", 0) * 60
             if self.cfg["type"] == "interval" and self.cfg.get("round_trip") and location == "B":
                 yield from self._park(location, min(self.t + dwell, self.end_ts))
-                yield from self._drive("return")
+                yield from self._drive("return", departure)
                 location = "A"
             elif self.cfg["type"] == "loop":
                 yield from self._park(location, min(self.t + dwell, self.end_ts))
 
-    def _drive(self, direction):
+            # Late because of a jam or an accident: a missed departure follows right away.
+            departure = scenarios.catch_up(self.cfg, left, datetime.fromtimestamp(self.t, tz), self.seed,
+                                           self.is_sick) if self.delayed else None
+
+    def _drive(self, direction, departure):
         points, profile, stops = self.legs[direction]
         trip = Trip(points, profile, self.max_speed, self.realistic, rng=self.rng, stops=stops)
+        plan = incidents.plan_drive(self.random_events, self.seed, f"{departure.isoformat()}|{direction}",
+                                    datetime.fromtimestamp(self.t, self.tz), trip.total, self.per_year)
+        if plan["jam"]:
+            trip.plan_jam(*plan["jam"])
+        if plan["accident"]:
+            trip.plan_accident(*plan["accident"])
         trip_start = self.odometer
         while not trip.finished and self.t < self.end_ts:
             self.t += 1.0
@@ -105,11 +125,28 @@ class HistorySimulator:
             self._advance_obd(trip.s - before, vehicle)
             self._advance_ble(vehicle)
             self.fix = self.gps.fix(vehicle)
+            for notice in trip.take_notices():
+                event = self._notice(notice, trip)
+                if event:
+                    yield self._record(event["io_id"], trip_start, event)
+                if notice == "accident_end":
+                    trip_start = self.odometer        # the ignition was off: a new trip for the tracker
             trigger = self.policy.check(self.fix, self.t)
             if trigger is None and self.ble and self.ble.due(self.t):
                 trigger = 0            # the beacon scan saves a record of its own
             if trigger is not None:
                 yield self._record(trigger, trip_start)
+
+    def _notice(self, notice, trip):
+        """Log a jam / an accident. Returns the event to send with a record (None = no record)."""
+        if notice in ("jam", "accident"):
+            self.delayed = True
+            self.incidents.append({"type": notice, "start": self.t, "end": None,
+                                   "detail": models.incident_detail(notice, trip)})
+        elif notice in ("jam_end", "accident_end"):
+            kind = notice.removesuffix("_end")
+            next(i for i in reversed(self.incidents) if i["type"] == kind)["end"] = self.t
+        return {"harsh_braking": EVENTS["harsh_braking"], "accident": EVENTS["crash"]}.get(notice)
 
     def _park(self, location, until):
         """Parked with the ignition off: jump from heartbeat to heartbeat instead of second by second."""
@@ -137,13 +174,14 @@ class HistorySimulator:
         if self.ble:
             self.ble.step(vehicle["ignition"], datetime.fromtimestamp(self.t, self.tz))
 
-    def _record(self, trigger, trip_start):
+    def _record(self, trigger, trip_start, event=None):
         obd_io = None
         if self.obd:
-            obd_io = self.obd.record_io(ignition_switched_on=trigger == IO_IGNITION and self.fix["ignition"])
+            obd_io = self.obd.record_io(ignition_switched_on=trigger == IO_IGNITION and self.fix["ignition"],
+                                        everything=event is not None)
         ble_io = self.ble.record_io(self.t) if self.ble else None
         record = self.builder.build(self.fix, int(self.t * 1000), self.odometer, self.odometer - trip_start,
-                                    event_io_id=trigger, extra_io=merge_io(obd_io, ble_io),
+                                    event, event_io_id=trigger, extra_io=merge_io(obd_io, ble_io),
                                     weak_battery=bool(self.obd and self.obd.state.weak_battery))
         self.policy.saved(self.fix, self.t)
         return record
@@ -172,7 +210,7 @@ class HistoryJob(threading.Thread):
 
     def run(self):
         db = database.connect()
-        client = None
+        client = sim = None
         try:
             device = db.execute("SELECT * FROM devices WHERE id = ?", (self.device_id,)).fetchone()
             route = db.execute("SELECT * FROM routes WHERE device_id = ?", (self.device_id,)).fetchone()
@@ -185,6 +223,7 @@ class HistoryJob(threading.Thread):
             self.period = f"{start:%d.%m.%Y %H:%M} – {end:%d.%m.%Y %H:%M} ({config.TIMEZONE})"
             print(f"[history] {device['name']}: {self.period}")
 
+            models.clear_history_incidents(db, self.device_id, start)     # generated again: replaced below
             sim = HistorySimulator(device, route, cfg, seed=self.device_id, odometer_m=device["odometer_m"])
             codec = CODEC_8_EXT if device["codec"] == "8E" or device["ble_enabled"] else CODEC_8
             client = TeltonikaClient(server["host"], server["port"], device["imei"], config.TCP_TIMEOUT_S, codec)
@@ -222,7 +261,18 @@ class HistoryJob(threading.Thread):
         finally:
             if client:
                 client.close()
+            if sim and sim.tz:
+                self._save_incidents(db, sim)
             db.close()
+
+    def _save_incidents(self, db, sim):
+        """Log what happened in the simulated period (up to where it was cancelled)."""
+        for i in sim.incidents:
+            models.add_incident(db, self.device_id, i["type"], datetime.fromtimestamp(i["start"], timezone.utc),
+                                i["end"] and datetime.fromtimestamp(i["end"], timezone.utc), i["detail"], "history")
+        first, last = (datetime.fromtimestamp(t, sim.tz).date() for t in (sim.start_ts, sim.t))
+        for period in incidents.sicknesses(sim.is_sick, first, last):
+            models.add_sickness(db, self.device_id, *period, sim.tz, "history")
 
     def _send(self, client, batch):
         """Send one packet; reconnect and retry a few times before giving up."""

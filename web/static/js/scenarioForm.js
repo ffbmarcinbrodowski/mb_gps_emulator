@@ -11,7 +11,7 @@ const DEFAULTS = {
   round_trip: true, dwell_min: 5, jitter_min: 5, days: [0, 1, 2, 3, 4],
 };
 
-export function initScenarioForm({ durationS, deviceId, stopsS = () => 0 }) {
+export function initScenarioForm({ durationS, deviceId, stopsS = () => 0, randomEvents, realistic }) {
   // Day toggle buttons (Bootstrap "btn-check")
   $('scDays').innerHTML = DAYS.map((d, i) => `
     <input type="checkbox" class="btn-check" id="scDay${i}" autocomplete="off">
@@ -85,7 +85,8 @@ export function initScenarioForm({ durationS, deviceId, stopsS = () => 0 }) {
     }
     try {
       // The device id makes the random shifts the same as the emulator will use.
-      const p = await api.scenarios.preview(scenario, durationS(), deviceId(), stopsS());
+      const p = await api.scenarios.preview(scenario, durationS(), deviceId(), stopsS(),
+        randomEvents(), realistic());
       el.innerHTML = `<div class="text-secondary">Next departures (${esc(p.timezone)}):</div>`
         + p.trips.map((t) => `<div>${esc(t.at)} &nbsp; ${esc(t.legs)}</div>`).join('')
         + p.warnings.map((w) => `<div class="text-warning-emphasis">⚠ ${esc(w)}</div>`).join('');

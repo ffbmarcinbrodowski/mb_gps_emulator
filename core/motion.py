@@ -9,7 +9,9 @@ The vehicle:
       lower speed limits, stops and the end of the route,
     - stops now and then at traffic lights / junctions (more often in town),
     - waits at the planned stops of the route for the given time, engine running,
-    - idles for a moment at the destination and turns the ignition off.
+    - idles for a moment at the destination and turns the ignition off,
+    - can get into a traffic jam (stop-and-go) or have an accident on the way
+      (core/incidents.py decides; take_notices() tells the caller).
 
 GpsReceiver turns the true state into what a tracker reports (GPS noise,
 satellites, HDOP, frozen position while standing still).
@@ -43,6 +45,16 @@ STOP_DURATION_S = (8, 50)
 
 IDLE_BEFORE_START_S = (30, 90)
 IDLE_AFTER_ARRIVAL_S = (15, 45)
+
+# Traffic jam: roll slowly for a while, stand for a while, ...
+JAM_SPEED_KMH = (5, 20)
+JAM_ROLL_S = (15, 60)
+JAM_STAND_S = (4, 40)
+# Accident: emergency braking from at least MIN speed, the impact at the lower speed.
+ACCIDENT_MIN_KMH = 30
+IMPACT_KMH = 15
+EMERGENCY_BRAKING = 7.0                # m/s²
+ENGINE_ON_AFTER_ACCIDENT_S = (60, 180)
 
 
 def expand_details(intervals, segments):
@@ -93,7 +105,14 @@ class Trip:
         self.wobble = 1.0                                                  # small speed variation
         self.override = None    # [speed m/s, seconds left] while an "overspeed" event is active
 
+        self.jam = None         # (start m, end m) of a traffic jam ahead or around the vehicle
+        self.in_jam = False
+        self.jam_v = self.jam_timer = 0.0    # current speed in the jam (0 = stopping), seconds until it stops
+        self.accident = None    # (position m, seconds to stand there)
+        self._notices = []      # what happened since take_notices()
+
         # phases: idle_start -> driving <-> traffic_stop / stop -> idle_end -> done
+        # accident: driving -> emergency_braking -> accident -> accident_off (ignition off) -> idle_start
         if realistic:
             self.phase, self.timer = "idle_start", self.rng.uniform(*IDLE_BEFORE_START_S)
         else:
@@ -182,6 +201,10 @@ class Trip:
         cruise = self.seg_speed[self.seg] * self.driver * self.wobble
         if self.override:
             cruise = self.override[0]
+        if self.in_jam:
+            if self.jam_v == 0:
+                return 0.0
+            cruise = min(cruise, self.jam_v)
         target = cruise
 
         def limit_ahead(position, speed):
@@ -200,18 +223,31 @@ class Trip:
             target = min(target, limit_ahead(self.stops[0], 0))
         if self.planned and self.planned[0][0] - self.s < LOOKAHEAD_M:
             target = min(target, limit_ahead(self.planned[0][0], 0))
+        if self.jam and not self.in_jam and self.jam[0] - self.s < LOOKAHEAD_M:
+            target = min(target, limit_ahead(self.jam[0], JAM_SPEED_KMH[1] / 3.6))
         target = min(target, limit_ahead(self.total, 0))
         # Creep the last meters to a stop instead of stopping short.
         return max(target, 1.0) if self.realistic else target
 
     def step(self, dt):
         """Advance the simulation by dt seconds."""
+        if self.phase in ("emergency_braking", "accident", "accident_off"):
+            self._accident_step(dt)
+            return
         if self.phase in ("idle_start", "traffic_stop", "stop", "idle_end"):
             self.timer -= dt
             if self.timer <= 0:
                 self.phase = "done" if self.phase == "idle_end" else "driving"
             return
         if self.phase != "driving":
+            return
+
+        if self.accident and self.s >= self.accident[0] and self.v * 3.6 >= ACCIDENT_MIN_KMH:
+            self.phase, self.override = "emergency_braking", None
+            self._notices.append("harsh_braking")
+            self._brake_for_accident(dt, IMPACT_KMH / 3.6 + 1)     # the impact follows in a later step
+            return
+        if self.jam and not self._jam_step(dt):
             return
 
         if self.override:
@@ -248,7 +284,81 @@ class Trip:
             self.s = new_s
         self._advance_segment()
 
+    def _jam_step(self, dt):
+        """Stop-and-go inside the jam. Returns False when the vehicle stands still now."""
+        start, end = self.jam
+        if self.s < start:
+            return True
+        if self.s >= end:
+            self.jam, self.in_jam = None, False
+            self._notices.append("jam_end")
+            return True
+        if not self.in_jam:
+            self.in_jam = True
+            self._notices.append("jam")
+            self._roll_in_jam()
+        self.jam_timer -= dt
+        if self.jam_timer <= 0:
+            self.jam_v = 0.0                 # the vehicles ahead stop
+            if self.v == 0:
+                self.phase, self.timer = "traffic_stop", self.rng.uniform(*JAM_STAND_S)
+                self._roll_in_jam()
+                return False
+        return True
+
+    def _roll_in_jam(self):
+        self.jam_v = self.rng.uniform(*JAM_SPEED_KMH) / 3.6
+        self.jam_timer = self.rng.uniform(*JAM_ROLL_S)
+
+    def _brake_for_accident(self, dt, lowest):
+        self.v = max(lowest, self.v - EMERGENCY_BRAKING * dt)
+        self.s = min(self.total - 1, self.s + self.v * dt)
+        self._advance_segment()
+
+    def _accident_step(self, dt):
+        if self.phase == "emergency_braking":
+            self._brake_for_accident(dt, 0.0)
+            if self.v * 3.6 <= IMPACT_KMH:
+                self.phase, self.timer = "accident", self.rng.uniform(*ENGINE_ON_AFTER_ACCIDENT_S)
+                self._notices.append("accident")
+                # Stops the vehicle slid past are behind it; planned ones are made up for right here.
+                self.stops = [p for p in self.stops if p > self.s]
+                self.planned = [(max(p, self.s), seconds) for p, seconds in self.planned]
+        if self.phase == "emergency_braking":
+            return
+        self.v = 0.0
+        self.timer -= dt
+        if self.timer <= 0:
+            if self.phase == "accident":     # engine off: police, photos, tow truck for the other car ...
+                self.phase, self.timer = "accident_off", max(0.0, self.accident[1] - ENGINE_ON_AFTER_ACCIDENT_S[1])
+            else:
+                self.phase, self.timer = "idle_start", self.rng.uniform(*IDLE_BEFORE_START_S)
+                self.accident = None
+                self._notices.append("accident_end")
+
     # --- Events --------------------------------------------------------------
+
+    def plan_jam(self, start_m, length_m):
+        """A traffic jam on this part of the route. Returns False if there is no room for it (any more)."""
+        start, end = max(start_m, self.s), min(start_m + length_m, self.total - 50)
+        if self.jam or end - start < 100:
+            return False
+        self.jam = (start, end)
+        # Inside the jam it is the jam that makes the vehicle stop.
+        self.stops = [p for p in self.stops if not start <= p <= end]
+        return True
+
+    def plan_accident(self, position_m, wait_s):
+        """An accident at this position, or as soon as the vehicle is fast enough after it."""
+        if self.accident or position_m < self.s:
+            return False
+        self.accident = (position_m, wait_s)
+        return True
+
+    def take_notices(self):
+        """What happened since the last call: "jam", "jam_end", "harsh_braking", "accident", "accident_end"."""
+        notices, self._notices = self._notices, []
+        return notices
 
     def brake_hard(self):
         self.v = max(0.0, self.v - 7.0)
@@ -282,7 +392,7 @@ class Trip:
             "altitude": ele_a + (ele_b - ele_a) * t,
             "heading": geo.bearing_deg(a[0], a[1], b[0], b[1]),
             "speed_kmh": self.v * 3.6,
-            "ignition": self.phase not in ("done",),
+            "ignition": self.phase not in ("done", "accident_off"),
             "moving": self.v > 0.5,
             "distance_m": self.s,
             "phase": self.phase,
@@ -360,6 +470,15 @@ class Parked:
         pass
 
     # Driving events do nothing while parked (towing, power cut, ... still work - see engine).
+    def plan_jam(self, start_m, length_m):
+        return False
+
+    def plan_accident(self, position_m, wait_s):
+        return False
+
+    def take_notices(self):
+        return []
+
     def brake_hard(self):
         pass
 

@@ -62,6 +62,12 @@ export function bleText(ble) {
   return `On · ${count} (${ble.cards.map((c) => c.name).join(', ')}) · scan every ${ble.period_s} s`;
 }
 
+// Short description of the random events, e.g. "sickness, traffic jam · often"
+export function randomText(r) {
+  const names = { sickness: 'sickness', jam: 'traffic jam', accident: 'accident' };
+  return `${Object.keys(names).filter((k) => r[k]).map((k) => names[k]).join(', ')} · ${r.frequency}`;
+}
+
 // Short description of a scenario, e.g. "07:30, 16:30 · Mo-Fr"
 export function scenarioText(sc) {
   if (!sc) return 'manual';

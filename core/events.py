@@ -86,6 +86,20 @@ EVENTS.update({
 })
 
 
+# Things that happen to the drive (core/incidents.py), here on demand. They are no records themselves:
+# a jam is only slow driving; an accident sends harsh braking + crash, and the vehicle drives on later.
+EVENTS.update({
+    "jam": {
+        "label": "Traffic jam", "io_id": None, "value": None, "trip_action": "jam",
+        "traccar": "no alarm - stop-and-go", "needs_model": False,
+    },
+    "accident": {
+        "label": "Accident, drives on after 30-90 min", "io_id": None, "value": None, "trip_action": "accident",
+        "traccar": "hardBraking, accident", "needs_model": True,
+    },
+})
+
+
 def catalog():
     """Public list for the UI."""
     return [
@@ -98,7 +112,7 @@ def catalog():
 def name_for(io_id, value):
     """Event label for a decoded record (used by tools/fake_server.py)."""
     for e in EVENTS.values():
-        if "obd_action" in e:
+        if "obd_action" in e or "trip_action" in e:
             continue                      # OBD events are shown by their IO values
         if e["io_id"] == io_id and e["value"] in (None, value):
             return e["label"]
